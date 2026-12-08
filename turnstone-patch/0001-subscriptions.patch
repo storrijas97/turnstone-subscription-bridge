@@ -1,0 +1,1156 @@
+From e7c4c22a99a9a566dbbd1719b2def5c90d8b2100 Mon Sep 17 00:00:00 2001
+From: storrijas97 <sltorrij@iu.edu>
+Date: Tue, 8 Dec 2026 08:47:28 -0500
+Subject: [PATCH] feat(console): Models > Subscriptions for a subscription
+ bridge sidecar
+
+Adds a Subscriptions tab under Models that drives a
+turnstone-subscription-bridge sidecar, so one person can use their own
+ChatGPT plan or Claude subscription as models instead of API credit.
+
+- Settings: subscriptions.bridge_url, bridge_api_key (secret),
+  auto_sync (off), context_window (200000).
+- Routes under /v1/api/admin/subscriptions (admin.models): status,
+  ChatGPT sign-in start/finish (paste-back of the loopback redirect),
+  sign-out, and add models (selected or all offered).
+- Model definitions are openai-compatible rows pointing at the bridge;
+  ChatGPT rows use the responses API surface. Creation is audited and
+  followed by the Sync-to-Nodes reload fan-out.
+- Optional hourly auto-sync adds newly offered models; never removes.
+- Claude sign-in stays in Claude Code's own terminal flow (Anthropic does
+  not allow apps to offer a Claude.ai login); the tab reports status and
+  shows the command.
+---
+ tests/test_subscriptions_console.py | 161 +++++++++++
+ turnstone/console/server.py         | 381 +++++++++++++++++++++++++
+ turnstone/console/static/admin.js   | 418 ++++++++++++++++++++++++++++
+ turnstone/console/static/index.html |  38 +++
+ turnstone/core/settings_registry.py |  43 +++
+ 5 files changed, 1041 insertions(+)
+ create mode 100644 tests/test_subscriptions_console.py
+
+diff --git a/tests/test_subscriptions_console.py b/tests/test_subscriptions_console.py
+new file mode 100644
+index 00000000..a39d557d
+--- /dev/null
++++ b/tests/test_subscriptions_console.py
+@@ -0,0 +1,161 @@
++"""Tests for the Models > Subscriptions console helpers (subscription bridge sidecar)."""
++
++from __future__ import annotations
++
++import asyncio
++import json
++from types import SimpleNamespace
++from typing import TYPE_CHECKING, Any
++
++from turnstone.console import server as console_server
++from turnstone.core.settings_registry import SETTINGS
++
++if TYPE_CHECKING:
++    import pytest
++
++    from turnstone.core.storage._sqlite import SQLiteBackend
++
++KEY = "k" * 40
++
++
++class _Config:
++    def __init__(self, **values: Any) -> None:
++        self.values = {
++            "subscriptions.bridge_url": "http://subbridge:8080",
++            "subscriptions.bridge_api_key": KEY,
++            "subscriptions.auto_sync": False,
++            "subscriptions.context_window": 200000,
++            **values,
++        }
++
++    def get(self, key: str, default: Any = None) -> Any:
++        return self.values.get(key, default)
++
++    def reload(self) -> None:
++        pass
++
++
++def _state(db: SQLiteBackend | None = None, **values: Any) -> SimpleNamespace:
++    return SimpleNamespace(config_store=_Config(**values), auth_storage=db)
++
++
++def test_settings_registered() -> None:
++    assert SETTINGS["subscriptions.bridge_url"].default == ""
++    assert SETTINGS["subscriptions.bridge_api_key"].is_secret is True
++    assert SETTINGS["subscriptions.auto_sync"].default is False
++    assert SETTINGS["subscriptions.context_window"].default == 200000
++
++
++def test_settings_url_normalized() -> None:
++    assert console_server._subscription_settings(
++        _state(**{"subscriptions.bridge_url": "http://b:8080/v1/"})
++    ) == (
++        "http://b:8080",
++        KEY,
++    )
++
++
++def test_alias_naming() -> None:
++    assert console_server._subscription_alias("chatgpt", "gpt-6.2-sol") == "gpt-6.2-sol-chatgpt"
++    assert console_server._subscription_alias("claude", "claude-opus") == "claude-opus-subscription"
++    assert console_server._subscription_alias("claude", "a b/c") == "a-b-c-subscription"
++
++
++def test_create_definitions(db: SQLiteBackend) -> None:
++    state = _state(db)
++    created, skipped = console_server._create_subscription_definitions(
++        db, state, "chatgpt", ["gpt-6.2-sol", "gpt-6-luna"], "admin", "127.0.0.1"
++    )
++    assert created == ["gpt-6.2-sol-chatgpt", "gpt-6-luna-chatgpt"]
++    assert skipped == []
++    row = db.get_model_definition_by_alias("gpt-6.2-sol-chatgpt")
++    assert row["provider"] == "openai-compatible"
++    assert row["base_url"] == "http://subbridge:8080/v1"
++    assert row["api_key"] == KEY
++    assert row["context_window"] == 200000
++    assert row["max_concurrency"] == 2
++    assert json.loads(row["capabilities"])["server_compat"] == {"api_surface": "responses"}
++    assert row["replay_reasoning_to_model"] is True
++
++    created, skipped = console_server._create_subscription_definitions(
++        db, state, "claude", ["claude-sonnet"], "admin", ""
++    )
++    row = db.get_model_definition_by_alias("claude-sonnet-subscription")
++    assert "server_compat" not in json.loads(row["capabilities"])
++    assert row["replay_reasoning_to_model"] is False
++
++
++def test_create_skips_existing_and_dedupes_alias(db: SQLiteBackend) -> None:
++    state = _state(db)
++    console_server._create_subscription_definitions(
++        db, state, "claude", ["claude-opus"], "admin", ""
++    )
++    created, skipped = console_server._create_subscription_definitions(
++        db, state, "claude", ["claude-opus"], "admin", ""
++    )
++    assert created == []
++    assert skipped[0]["reason"] == "already added as claude-opus-subscription"
++
++    # An unrelated definition already owns the alias: the new one gets a suffix.
++    db.create_model_definition(
++        definition_id="x" * 32,
++        alias="claude-haiku-subscription",
++        model="something-else",
++        provider="openai",
++        base_url="https://elsewhere/v1",
++        api_key="",
++        context_window=0,
++    )
++    created, _ = console_server._create_subscription_definitions(
++        db, state, "claude", ["claude-haiku"], "admin", ""
++    )
++    assert created == ["claude-haiku-subscription-2"]
++
++
++def test_sync_off_makes_no_calls(db: SQLiteBackend, monkeypatch: pytest.MonkeyPatch) -> None:
++    async def boom(*a: Any, **k: Any) -> Any:
++        raise AssertionError("bridge must not be called when auto-sync is off")
++
++    monkeypatch.setattr(console_server, "_bridge_call", boom)
++    app = SimpleNamespace(state=_state(db))
++    assert asyncio.run(console_server._subscriptions_sync_once(app)) == []
++
++
++def test_sync_adds_missing_models(db: SQLiteBackend, monkeypatch: pytest.MonkeyPatch) -> None:
++    async def fake_bridge(state: Any, method: str, path: str, *a: Any, **k: Any) -> tuple[int, Any]:
++        assert (method, path) == ("GET", "/admin/models")
++        return 200, {"chatgpt": [{"id": "gpt-6.2-sol"}], "claude": [{"id": "claude-opus"}]}
++
++    reloads: list[Any] = []
++
++    async def fake_reload(app: Any) -> None:
++        reloads.append(app)
++
++    monkeypatch.setattr(console_server, "_bridge_call", fake_bridge)
++    monkeypatch.setattr(console_server, "_reload_models_everywhere", fake_reload)
++    app = SimpleNamespace(state=_state(db, **{"subscriptions.auto_sync": True}))
++    console_server._create_subscription_definitions(
++        db, app.state, "claude", ["claude-opus"], "admin", ""
++    )
++    added = asyncio.run(console_server._subscriptions_sync_once(app))
++    assert added == ["gpt-6.2-sol-chatgpt"]
++    assert len(reloads) == 1
++    # Nothing new on the second pass: no reload.
++    assert asyncio.run(console_server._subscriptions_sync_once(app)) == []
++    assert len(reloads) == 1
++
++
++def test_bridge_call_unconfigured() -> None:
++    status, data = asyncio.run(
++        console_server._bridge_call(
++            _state(**{"subscriptions.bridge_url": ""}), "GET", "/admin/status"
++        )
++    )
++    assert status == 0
++    assert "subscriptions.bridge_url" in data["error"]
++
++
++def test_bridge_error_text() -> None:
++    assert console_server._bridge_error_text({"error": {"message": "nope"}}, 400) == "nope"
++    assert console_server._bridge_error_text({"error": "flat"}, 400) == "flat"
++    assert console_server._bridge_error_text(None, 502) == "bridge returned HTTP 502"
+diff --git a/turnstone/console/server.py b/turnstone/console/server.py
+index ed6655b3..105a7267 100644
+--- a/turnstone/console/server.py
++++ b/turnstone/console/server.py
+@@ -6488,9 +6488,13 @@ async def _lifespan(app: Starlette) -> AsyncGenerator[None]:
+         if storage
+         else None
+     )
++    # Subscriptions auto-sync (off unless subscriptions.auto_sync is set).
++    _subscriptions_task = asyncio.create_task(_subscriptions_sync_loop(app)) if storage else None
+ 
+     yield
+     # Shutdown
++    if _subscriptions_task is not None:
++        _subscriptions_task.cancel()
+     if _secret_refresh_task is not None:
+         _secret_refresh_task.cancel()
+         with contextlib.suppress(asyncio.CancelledError, Exception):
+@@ -15994,6 +15998,361 @@ async def admin_model_reload(request: Request) -> JSONResponse:
+     return JSONResponse(payload)
+ 
+ 
++# ---------------------------------------------------------------------------
++# Subscriptions: a turnstone-subscription-bridge sidecar serves one person's
++# ChatGPT plan (Responses API) and Claude subscription (Claude Code CLI) as an
++# openai-compatible endpoint. The console only talks to the bridge's admin API:
++# ChatGPT sign-in runs OpenAI's open-source "Sign in with ChatGPT" flow through
++# the bridge; Claude sign-in stays in Claude Code's own terminal flow (Anthropic
++# does not allow apps to offer a Claude.ai login), so the console only reports it.
++# ---------------------------------------------------------------------------
++
++_SUBSCRIPTION_BACKENDS = ("chatgpt", "claude")
++_SUBSCRIPTION_SYNC_INTERVAL_S = 3600
++
++
++def _subscription_settings(app_state: Any) -> tuple[str, str]:
++    """(bridge root URL without trailing slash, bridge API key) from settings."""
++    cs = getattr(app_state, "config_store", None)
++    if cs is None:
++        return "", ""
++    url = str(cs.get("subscriptions.bridge_url") or "").strip().rstrip("/")
++    if url.endswith("/v1"):
++        url = url[:-3]
++    return url, str(cs.get("subscriptions.bridge_api_key") or "").strip()
++
++
++def _bridge_error_text(data: Any, status: int) -> str:
++    if isinstance(data, dict):
++        err = data.get("error")
++        if isinstance(err, dict):
++            return str(err.get("message") or err)
++        if err:
++            return str(err)
++    return f"bridge returned HTTP {status}"
++
++
++async def _bridge_call(
++    app_state: Any, method: str, path: str, body: Any = None, timeout: float = 30.0
++) -> tuple[int, Any]:
++    """Call the bridge admin API. Returns (status, json); status 0 = not reachable."""
++    url, key = _subscription_settings(app_state)
++    if not url or not key:
++        return 0, {
++            "error": "Set subscriptions.bridge_url and subscriptions.bridge_api_key in Settings"
++        }
++    try:
++        async with httpx2.AsyncClient(timeout=timeout) as client:
++            resp = await client.request(
++                method, url + path, json=body, headers={"Authorization": f"Bearer {key}"}
++            )
++    except Exception as exc:
++        return 0, {"error": f"Subscription bridge unreachable at {url} ({exc.__class__.__name__})"}
++    try:
++        data = resp.json()
++    except (ValueError, RecursionError):
++        data = {"error": resp.text[:300]}
++    return resp.status_code, data
++
++
++def _subscription_alias(backend: str, model: str) -> str:
++    base = re.sub(r"[^a-zA-Z0-9._-]", "-", model)[:48]
++    return f"{base}-chatgpt" if backend == "chatgpt" else f"{base}-subscription"
++
++
++def _subscription_capabilities(backend: str) -> dict[str, Any]:
++    caps: dict[str, Any] = {
++        "supports_effort": True,
++        "supports_vision": True,
++        "supports_web_search": False,
++        "supports_audio_input": False,
++        "supports_speech_synthesis": False,
++        "supports_pro_mode": False,
++        "supports_rerank": False,
++    }
++    if backend == "chatgpt":
++        caps["server_compat"] = {"api_surface": "responses"}
++    return caps
++
++
++def _subscription_existing(storage: Any, base_url: str) -> dict[str, str]:
++    """model id -> alias for definitions already pointing at the bridge."""
++    out: dict[str, str] = {}
++    for m in storage.list_model_definitions():
++        if str(m.get("base_url") or "").rstrip("/") == base_url:
++            out.setdefault(str(m.get("model") or ""), m["alias"])
++    return out
++
++
++def _create_subscription_definitions(
++    storage: Any, app_state: Any, backend: str, models: list[str], audit_uid: str, ip: str
++) -> tuple[list[str], list[dict[str, str]]]:
++    """Create model definitions for *models* (ids the bridge offers). Blocking."""
++    import uuid
++
++    from turnstone.core.audit import record_audit
++
++    url, key = _subscription_settings(app_state)
++    base_url = url + "/v1"
++    cs = getattr(app_state, "config_store", None)
++    context_window = int((cs.get("subscriptions.context_window") if cs else 0) or 0)
++    existing = _subscription_existing(storage, base_url)
++    aliases = {m["alias"] for m in storage.list_model_definitions()}
++    created: list[str] = []
++    skipped: list[dict[str, str]] = []
++    for model in models:
++        if model in existing:
++            skipped.append({"model": model, "reason": f"already added as {existing[model]}"})
++            continue
++        alias = base_alias = _subscription_alias(backend, model)
++        n = 2
++        while alias in aliases:
++            alias = f"{base_alias}-{n}"
++            n += 1
++        if len(alias) > 64 or not _MODEL_ALIAS_RE.match(alias):
++            skipped.append({"model": model, "reason": "no valid alias"})
++            continue
++        definition_id = uuid.uuid4().hex
++        storage.create_model_definition(
++            definition_id=definition_id,
++            alias=alias,
++            model=model,
++            provider="openai-compatible",
++            base_url=base_url,
++            api_key=key,
++            context_window=context_window,
++            max_concurrency=2,
++            capabilities=json.dumps(_subscription_capabilities(backend)),
++            enabled=True,
++            created_by=audit_uid,
++            temperature=None,
++            max_tokens=None,
++            reasoning_effort=None,
++            surface_persisted_reasoning=True,
++            replay_reasoning_to_model=backend == "chatgpt",
++            auth_mode="static",
++            obo_audience="",
++            obo_scopes="",
++        )
++        record_audit(
++            storage,
++            audit_uid,
++            "model_definition.create",
++            "model_definition",
++            definition_id,
++            {"alias": alias, "source": f"subscriptions.{backend}"},
++            ip,
++        )
++        aliases.add(alias)
++        existing[model] = alias
++        created.append(alias)
++    return created, skipped
++
++
++async def _reload_models_everywhere(app: Any) -> None:
++    """The Sync-to-Nodes sequence (admin_model_reload) without a request."""
++    from types import SimpleNamespace
++
++    storage = getattr(app.state, "auth_storage", None)
++    shim = SimpleNamespace(app=app)  # the helpers below only read .app.state
++    await asyncio.to_thread(_refresh_coord_registry, app.state, storage)
++    config_store = getattr(app.state, "config_store", None)
++    if config_store:
++        config_store.reload()
++    await asyncio.to_thread(_maybe_bootstrap_coord_subsystem, app, storage)
++    _emit_models_changed(shim)  # type: ignore[arg-type]
++    await _notify_nodes_model_reload(shim)  # type: ignore[arg-type]
++    await _publish_config_change(shim)  # type: ignore[arg-type]
++
++
++async def _subscriptions_sync_once(app: Any) -> list[str]:
++    """Add models the signed-in subscriptions offer that aren't defined yet."""
++    cs = getattr(app.state, "config_store", None)
++    storage = getattr(app.state, "auth_storage", None)
++    if cs is None or storage is None or not cs.get("subscriptions.auto_sync"):
++        return []
++    status, models = await _bridge_call(app.state, "GET", "/admin/models")
++    if status != 200 or not isinstance(models, dict):
++        log.warning("subscriptions.sync_failed: %s", _bridge_error_text(models, status))
++        return []
++    created: list[str] = []
++    for backend in _SUBSCRIPTION_BACKENDS:
++        ids = [m["id"] for m in models.get(backend) or [] if isinstance(m, dict) and m.get("id")]
++        if ids:
++            new, _ = await asyncio.to_thread(
++                _create_subscription_definitions,
++                storage,
++                app.state,
++                backend,
++                ids,
++                "subscriptions-sync",
++                "",
++            )
++            created.extend(new)
++    if created:
++        log.info("subscriptions.sync_added: %s", ", ".join(created))
++        await _reload_models_everywhere(app)
++    return created
++
++
++async def _subscriptions_sync_loop(app: Any) -> None:
++    while True:
++        await asyncio.sleep(_SUBSCRIPTION_SYNC_INTERVAL_S)
++        try:
++            await _subscriptions_sync_once(app)
++        except asyncio.CancelledError:
++            raise
++        except Exception:
++            log.warning("subscriptions.sync_failed", exc_info=True)
++
++
++def _subscriptions_guard(request: Request) -> tuple[Any, JSONResponse | None]:
++    from turnstone.core.auth import require_permission
++    from turnstone.core.web_helpers import require_storage_or_503
++
++    storage, err = require_storage_or_503(request)
++    if err:
++        return None, err
++    err = require_permission(request, "admin.models")
++    if err:
++        return None, err
++    return storage, None
++
++
++def _bridge_response(status: int, data: Any) -> JSONResponse:
++    if status == 200:
++        return JSONResponse(data)
++    return JSONResponse({"error": _bridge_error_text(data, status)}, status_code=status or 502)
++
++
++async def admin_subscriptions_status(request: Request) -> JSONResponse:
++    """GET /v1/api/admin/subscriptions — sign-in state and available models."""
++    storage, err = _subscriptions_guard(request)
++    if err:
++        return err
++    url, key = _subscription_settings(request.app.state)
++    cs = getattr(request.app.state, "config_store", None)
++    out: dict[str, Any] = {
++        "configured": bool(url and key),
++        "bridge_url": url,
++        "auto_sync": bool(cs.get("subscriptions.auto_sync")) if cs else False,
++    }
++    if not out["configured"]:
++        return JSONResponse(out)
++    refresh = "?refresh=1" if request.query_params.get("refresh") == "1" else ""
++    status, state = await _bridge_call(request.app.state, "GET", "/admin/status" + refresh)
++    if status != 200:
++        out["error"] = _bridge_error_text(state, status)
++        return JSONResponse(out)
++    mstatus, models = await _bridge_call(request.app.state, "GET", "/admin/models")
++    existing = await asyncio.to_thread(_subscription_existing, storage, url + "/v1")
++    for backend in _SUBSCRIPTION_BACKENDS:
++        entries = []
++        if mstatus == 200 and isinstance(models, dict):
++            for m in models.get(backend) or []:
++                if isinstance(m, dict) and m.get("id"):
++                    entries.append({**m, "alias": existing.get(m["id"])})
++        out[backend] = {**(state.get(backend) or {}), "models": entries}
++    if mstatus != 200:
++        out["models_error"] = _bridge_error_text(models, mstatus)
++    return JSONResponse(out)
++
++
++async def admin_subscriptions_chatgpt_login_start(request: Request) -> JSONResponse:
++    """POST /v1/api/admin/subscriptions/chatgpt/login/start — get the OpenAI sign-in URL."""
++    _, err = _subscriptions_guard(request)
++    if err:
++        return err
++    return _bridge_response(
++        *await _bridge_call(request.app.state, "POST", "/admin/chatgpt/login/start", {})
++    )
++
++
++async def admin_subscriptions_chatgpt_login_finish(request: Request) -> JSONResponse:
++    """POST /v1/api/admin/subscriptions/chatgpt/login/finish — {"redirect_url": ...}."""
++    from turnstone.core.audit import record_audit
++    from turnstone.core.web_helpers import read_json_or_400
++
++    storage, err = _subscriptions_guard(request)
++    if err:
++        return err
++    body = await read_json_or_400(request)
++    if isinstance(body, JSONResponse):
++        return body
++    redirect_url = body.get("redirect_url") if isinstance(body, dict) else None
++    if not isinstance(redirect_url, str) or not redirect_url.strip():
++        return JSONResponse({"error": "redirect_url is required"}, status_code=400)
++    status, data = await _bridge_call(
++        request.app.state,
++        "POST",
++        "/admin/chatgpt/login/finish",
++        {"redirect_url": redirect_url.strip()},
++    )
++    if status == 200:
++        audit_uid, ip = _audit_context(request)
++        record_audit(
++            storage, audit_uid, "subscriptions.chatgpt.sign_in", "subscription", "chatgpt", {}, ip
++        )
++    return _bridge_response(status, data)
++
++
++async def admin_subscriptions_chatgpt_logout(request: Request) -> JSONResponse:
++    """POST /v1/api/admin/subscriptions/chatgpt/logout — revoke and forget the ChatGPT sign-in."""
++    from turnstone.core.audit import record_audit
++
++    storage, err = _subscriptions_guard(request)
++    if err:
++        return err
++    status, data = await _bridge_call(request.app.state, "POST", "/admin/chatgpt/logout", {})
++    if status == 200:
++        audit_uid, ip = _audit_context(request)
++        record_audit(
++            storage, audit_uid, "subscriptions.chatgpt.sign_out", "subscription", "chatgpt", {}, ip
++        )
++    return _bridge_response(status, data)
++
++
++async def admin_subscriptions_add_models(request: Request) -> JSONResponse:
++    """POST /v1/api/admin/subscriptions/models — {"backend": "chatgpt"|"claude", "models": [...] | "all"}."""
++    from turnstone.core.web_helpers import read_json_or_400
++
++    storage, err = _subscriptions_guard(request)
++    if err:
++        return err
++    body = await read_json_or_400(request)
++    if isinstance(body, JSONResponse):
++        return body
++    backend = body.get("backend") if isinstance(body, dict) else None
++    if backend not in _SUBSCRIPTION_BACKENDS:
++        return JSONResponse({"error": "backend must be 'chatgpt' or 'claude'"}, status_code=400)
++    status, models = await _bridge_call(request.app.state, "GET", "/admin/models")
++    if status != 200 or not isinstance(models, dict):
++        return _bridge_response(status, models)
++    offered = [m["id"] for m in models.get(backend) or [] if isinstance(m, dict) and m.get("id")]
++    wanted = body.get("models")
++    if wanted == "all":
++        chosen = offered
++    elif isinstance(wanted, list) and all(isinstance(m, str) for m in wanted):
++        unknown = [m for m in wanted if m not in offered]
++        if unknown:
++            return JSONResponse(
++                {"error": f"not offered by the {backend} subscription: {', '.join(unknown)}"},
++                status_code=400,
++            )
++        chosen = wanted
++    else:
++        return JSONResponse(
++            {"error": 'models must be a list of model ids or "all"'}, status_code=400
++        )
++    audit_uid, ip = _audit_context(request)
++    created, skipped = await asyncio.to_thread(
++        _create_subscription_definitions, storage, request.app.state, backend, chosen, audit_uid, ip
++    )
++    if created:
++        await _reload_models_everywhere(request.app)
++    return JSONResponse({"created": created, "skipped": skipped})
++
++
+ def _global_rerank_instruction(app_state: Any) -> str:
+     """The global rerank query instruction (stored setting -> config.toml/env).
+ 
+@@ -18981,6 +19340,28 @@ def create_app(
+                         admin_delete_model_definition,
+                         methods=["DELETE"],
+                     ),
++                    # System: Subscriptions (subscription bridge sidecar)
++                    Route("/api/admin/subscriptions", admin_subscriptions_status),
++                    Route(
++                        "/api/admin/subscriptions/chatgpt/login/start",
++                        admin_subscriptions_chatgpt_login_start,
++                        methods=["POST"],
++                    ),
++                    Route(
++                        "/api/admin/subscriptions/chatgpt/login/finish",
++                        admin_subscriptions_chatgpt_login_finish,
++                        methods=["POST"],
++                    ),
++                    Route(
++                        "/api/admin/subscriptions/chatgpt/logout",
++                        admin_subscriptions_chatgpt_logout,
++                        methods=["POST"],
++                    ),
++                    Route(
++                        "/api/admin/subscriptions/models",
++                        admin_subscriptions_add_models,
++                        methods=["POST"],
++                    ),
+                     Route("/api/admin/model-capabilities", admin_model_capabilities),
+                     Route(
+                         "/api/admin/model-capabilities/known",
+diff --git a/turnstone/console/static/admin.js b/turnstone/console/static/admin.js
+index 8cdd4093..6932d385 100644
+--- a/turnstone/console/static/admin.js
++++ b/turnstone/console/static/admin.js
+@@ -3563,6 +3563,7 @@ const _settingsSectionOrder = [
+   "judge",
+   "skills",
+   "memory",
++  "subscriptions",
+ ];
+ 
+ function _settingsSectionLabel(section) {
+@@ -3581,6 +3582,7 @@ function _settingsSectionLabel(section) {
+     judge: "Judge",
+     skills: "Skills",
+     memory: "Memory",
++    subscriptions: "Subscriptions",
+   };
+   return labels[section] || section;
+ }
+@@ -7305,6 +7307,422 @@ function switchModelsSection(section) {
+   }
+   const target = document.getElementById(section + "-section");
+   if (target) target.style.display = "";
++  if (section === "models-subscriptions") loadSubscriptions(false);
++}
++
++// ---------------------------------------------------------------------------
++// Models > Subscriptions (turnstone-subscription-bridge sidecar)
++// ---------------------------------------------------------------------------
++
++let _subsState = null;
++let _subsLoginPending = false;
++
++function _subsEl(tag, props, children) {
++  const el = document.createElement(tag);
++  if (props) {
++    for (const k in props) {
++      if (k === "style") el.style.cssText = props[k];
++      else if (k === "text") el.textContent = props[k];
++      else if (k.slice(0, 2) === "on")
++        el.addEventListener(k.slice(2), props[k]);
++      else el.setAttribute(k, props[k]);
++    }
++  }
++  (children || []).forEach(function (c) {
++    if (c)
++      el.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
++  });
++  return el;
++}
++
++function _subsJson(r) {
++  return r.json().then(function (d) {
++    if (!r.ok) throw new Error((d && d.error) || "Request failed");
++    return d;
++  });
++}
++
++function loadSubscriptions(refresh) {
++  const box = document.getElementById("subs-content");
++  if (!box) return;
++  authFetch("/v1/api/admin/subscriptions" + (refresh ? "?refresh=1" : ""))
++    .then(_subsJson)
++    .then(function (d) {
++      _subsState = d;
++      _renderSubscriptions();
++    })
++    .catch(function (e) {
++      box.replaceChildren(
++        _subsEl("div", { class: "dashboard-empty", text: e.message }),
++      );
++    });
++}
++
++function _subsCard(title, statusText, statusOk, body) {
++  return _subsEl(
++    "div",
++    {
++      style:
++        "border: 1px solid var(--border); border-radius: var(--radius-sm); " +
++        "padding: 12px 14px; margin-bottom: 14px; background: var(--bg-surface)",
++    },
++    [
++      _subsEl(
++        "div",
++        { style: "display: flex; align-items: center; gap: 10px" },
++        [
++          _subsEl("span", {
++            style: "font-weight: 600; color: var(--fg-bright)",
++            text: title,
++          }),
++          _subsEl("span", {
++            style:
++              "font-size: 12px; color: " +
++              (statusOk ? "var(--ok-text, var(--green))" : "var(--fg-dim)"),
++            text: statusText,
++          }),
++        ],
++      ),
++    ].concat(body),
++  );
++}
++
++function _subsModelList(backend, info) {
++  const models = (info && info.models) || [];
++  if (!models.length) {
++    return [
++      _subsEl("div", {
++        class: "label-hint",
++        style: "margin-top: 8px",
++        text: "No models listed yet.",
++      }),
++    ];
++  }
++  const list = _subsEl("div", {
++    style:
++      "display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); " +
++      "gap: 4px 16px; margin-top: 10px",
++  });
++  models.forEach(function (m) {
++    const cb = _subsEl("input", {
++      type: "checkbox",
++      "data-subs-backend": backend,
++      value: m.id,
++    });
++    if (m.alias) {
++      cb.checked = true;
++      cb.disabled = true;
++    }
++    list.appendChild(
++      _subsEl(
++        "label",
++        {
++          style:
++            "display: flex; gap: 8px; align-items: baseline; font-size: 13px",
++        },
++        [
++          cb,
++          _subsEl("span", {}, [
++            _subsEl("span", { text: m.label || m.id }),
++            _subsEl("span", {
++              style:
++                "color: var(--fg-dim); font-family: var(--font-mono); font-size: 11px",
++              text: m.alias ? "  added as " + m.alias : "  " + m.id,
++            }),
++          ]),
++        ],
++      ),
++    );
++  });
++  const allAdded = models.every(function (m) {
++    return m.alias;
++  });
++  return [
++    list,
++    _subsEl("div", { style: "display: flex; gap: 8px; margin-top: 10px" }, [
++      _subsEl("button", {
++        class: "admin-action-btn",
++        text: "Add selected",
++        onclick: function () {
++          const picked = Array.prototype.map.call(
++            document.querySelectorAll(
++              'input[data-subs-backend="' +
++                backend +
++                '"]:checked:not(:disabled)',
++            ),
++            function (el) {
++              return el.value;
++            },
++          );
++          if (!picked.length) {
++            showToast("Tick at least one model first");
++            return;
++          }
++          _subsAddModels(backend, picked);
++        },
++      }),
++      allAdded
++        ? null
++        : _subsEl("button", {
++            class: "admin-action-btn admin-action-btn-ghost",
++            text: "Add all",
++            onclick: function () {
++              _subsAddModels(backend, "all");
++            },
++          }),
++    ]),
++  ];
++}
++
++function _subsAddModels(backend, models) {
++  authFetch("/v1/api/admin/subscriptions/models", {
++    method: "POST",
++    headers: { "Content-Type": "application/json" },
++    body: JSON.stringify({ backend: backend, models: models }),
++  })
++    .then(_subsJson)
++    .then(function (d) {
++      const n = d.created.length;
++      showToast(
++        n
++          ? "Added " +
++              n +
++              " model" +
++              (n === 1 ? "" : "s") +
++              ": " +
++              d.created.join(", ")
++          : "Nothing new to add",
++      );
++      loadSubscriptions(false);
++      if (typeof loadAdminModels === "function") loadAdminModels();
++    })
++    .catch(function (e) {
++      showToast(e.message);
++    });
++}
++
++function _subsChatgptLoginStart() {
++  authFetch("/v1/api/admin/subscriptions/chatgpt/login/start", {
++    method: "POST",
++  })
++    .then(_subsJson)
++    .then(function (d) {
++      _subsLoginPending = true;
++      window.open(d.authorize_url, "_blank", "noopener");
++      _renderSubscriptions();
++    })
++    .catch(function (e) {
++      showToast(e.message);
++    });
++}
++
++function _subsChatgptLoginFinish() {
++  const input = document.getElementById("subs-chatgpt-redirect");
++  const value = input ? input.value.trim() : "";
++  if (!value) {
++    showToast("Paste the address from the browser first");
++    return;
++  }
++  authFetch("/v1/api/admin/subscriptions/chatgpt/login/finish", {
++    method: "POST",
++    headers: { "Content-Type": "application/json" },
++    body: JSON.stringify({ redirect_url: value }),
++  })
++    .then(_subsJson)
++    .then(function (d) {
++      _subsLoginPending = false;
++      showToast(
++        "Signed in to ChatGPT as " +
++          ((d.chatgpt && d.chatgpt.email) || "your account"),
++      );
++      loadSubscriptions(true);
++    })
++    .catch(function (e) {
++      showToast(e.message);
++    });
++}
++
++function _subsChatgptLogout() {
++  if (
++    !confirm(
++      "Sign out of ChatGPT? Models already added stay defined but stop working until you sign in again.",
++    )
++  )
++    return;
++  authFetch("/v1/api/admin/subscriptions/chatgpt/logout", { method: "POST" })
++    .then(_subsJson)
++    .then(function () {
++      showToast("Signed out of ChatGPT");
++      loadSubscriptions(true);
++    })
++    .catch(function (e) {
++      showToast(e.message);
++    });
++}
++
++function _subsSetAutoSync(on) {
++  authFetch(
++    "/v1/api/admin/settings/" + encodeURIComponent("subscriptions.auto_sync"),
++    {
++      method: "PUT",
++      headers: { "Content-Type": "application/json" },
++      body: JSON.stringify({ value: on }),
++    },
++  )
++    .then(_subsJson)
++    .then(function () {
++      showToast(
++        on ? "New subscription models will be added hourly" : "Auto-sync off",
++      );
++    })
++    .catch(function (e) {
++      showToast(e.message);
++      loadSubscriptions(false);
++    });
++}
++
++function _renderSubscriptions() {
++  const box = document.getElementById("subs-content");
++  const d = _subsState;
++  if (!box || !d) return;
++  if (!d.configured) {
++    box.replaceChildren(
++      _subsEl("div", { class: "dashboard-empty" }, [
++        "No subscription bridge is set up. Run the turnstone-subscription-bridge " +
++          "sidecar, then set subscriptions.bridge_url and subscriptions.bridge_api_key " +
++          "in Settings > Subscriptions.",
++      ]),
++    );
++    return;
++  }
++  if (d.error) {
++    box.replaceChildren(
++      _subsEl("div", { class: "dashboard-empty", text: d.error }),
++    );
++    return;
++  }
++  const gpt = d.chatgpt || {};
++  const cl = d.claude || {};
++
++  const gptBody = [];
++  if (gpt.signed_in) {
++    gptBody.push(
++      _subsEl("div", { style: "margin-top: 6px" }, [
++        _subsEl("button", {
++          class: "admin-action-btn admin-action-btn-ghost",
++          text: "Sign out",
++          onclick: _subsChatgptLogout,
++        }),
++      ]),
++    );
++    gptBody.push.apply(gptBody, _subsModelList("chatgpt", gpt));
++  } else {
++    gptBody.push(
++      _subsEl("div", {
++        class: "label-hint",
++        style: "margin-top: 6px",
++        text:
++          "Uses OpenAI's Sign in with ChatGPT for open-source apps. Usage counts " +
++          "against your plan's limits, shared with ChatGPT and Codex. One person's plan: " +
++          "don't share these models with other users.",
++      }),
++      _subsEl("div", { style: "margin-top: 8px" }, [
++        _subsEl("button", {
++          class: "admin-action-btn",
++          text: _subsLoginPending
++            ? "Open sign-in again"
++            : "Sign in with ChatGPT",
++          onclick: _subsChatgptLoginStart,
++        }),
++      ]),
++    );
++    if (_subsLoginPending) {
++      gptBody.push(
++        _subsEl("div", { class: "label-hint", style: "margin-top: 10px" }, [
++          "Approve access in the new tab. The browser then lands on a page that " +
++            "can't load (its address starts with http://127.0.0.1:1455/auth/callback). " +
++            "Copy that whole address and paste it here:",
++        ]),
++        _subsEl("div", { style: "display: flex; gap: 8px; margin-top: 6px" }, [
++          _subsEl("input", {
++            id: "subs-chatgpt-redirect",
++            type: "text",
++            placeholder: "http://127.0.0.1:1455/auth/callback?code=...",
++            autocomplete: "off",
++            spellcheck: "false",
++            style: "flex: 1; font-family: var(--font-mono); font-size: 12px",
++          }),
++          _subsEl("button", {
++            class: "admin-action-btn",
++            text: "Finish sign-in",
++            onclick: _subsChatgptLoginFinish,
++          }),
++        ]),
++      );
++    }
++  }
++
++  const clBody = [];
++  if (cl.signed_in) {
++    clBody.push.apply(clBody, _subsModelList("claude", cl));
++  } else {
++    clBody.push(
++      _subsEl("div", { class: "label-hint", style: "margin-top: 6px" }, [
++        cl.error ? cl.error + ". " : "",
++        "Claude signs in inside Claude Code itself; Anthropic doesn't allow apps " +
++          "to offer a Claude login. On the bridge host, in the bridge's folder, run:",
++      ]),
++      _subsEl("pre", {
++        style:
++          "margin: 8px 0 0; padding: 8px 10px; background: var(--bg); " +
++          "border-radius: var(--radius-sm); font-size: 12px; white-space: pre-wrap",
++        text:
++          cl.login_command ||
++          "docker compose exec -it subbridge claude auth login",
++      }),
++      _subsEl("div", {
++        class: "label-hint",
++        style: "margin-top: 6px",
++        text:
++          "Open the link it prints, sign in with your own Pro/Max account, paste the " +
++          "code back into the terminal, then press Check again.",
++      }),
++    );
++  }
++
++  const gptStatus = gpt.signed_in
++    ? "Signed in as " + (gpt.email || "your account")
++    : "Not signed in";
++  let clStatus = "Not signed in";
++  if (cl.signed_in) {
++    clStatus = "Signed in" + (cl.email ? " as " + cl.email : "");
++    if (cl.subscription_type)
++      clStatus += " (" + cl.subscription_type + " plan)";
++  }
++  const autoSync = _subsEl("input", { type: "checkbox", id: "subs-auto-sync" });
++  autoSync.checked = !!d.auto_sync;
++  autoSync.addEventListener("change", function () {
++    _subsSetAutoSync(autoSync.checked);
++  });
++  box.replaceChildren(
++    _subsCard("ChatGPT plan", gptStatus, gpt.signed_in, gptBody),
++    _subsCard(
++      "Claude subscription (Claude Code)",
++      clStatus,
++      cl.signed_in,
++      clBody,
++    ),
++    _subsEl(
++      "label",
++      {
++        style: "display: flex; gap: 8px; align-items: center; font-size: 13px",
++      },
++      [
++        autoSync,
++        "Add new models automatically (checks hourly; never removes models)",
++      ],
++    ),
++  );
+ }
+ 
+ // Arrow key navigation for Models sub-tabs (matches the Judge tab).
+diff --git a/turnstone/console/static/index.html b/turnstone/console/static/index.html
+index ee669cf6..eae9138a 100644
+--- a/turnstone/console/static/index.html
++++ b/turnstone/console/static/index.html
+@@ -1246,6 +1246,44 @@
+                 >
+                   Roles
+                 </button>
++                <button
++                  id="models-tab-subscriptions"
++                  class="admin-subtab-btn"
++                  role="tab"
++                  aria-selected="false"
++                  aria-controls="models-subscriptions-section"
++                  tabindex="-1"
++                  data-section="models-subscriptions"
++                  onclick="switchModelsSection('models-subscriptions')"
++                >
++                  Subscriptions
++                </button>
++              </div>
++
++              <!-- Subscriptions section (turnstone-subscription-bridge) -->
++              <div
++                id="models-subscriptions-section"
++                class="models-section"
++                role="tabpanel"
++                aria-labelledby="models-tab-subscriptions"
++                style="display: none"
++              >
++                <div class="admin-toolbar" style="margin-bottom: 12px">
++                  <span style="font-size: 13px; color: var(--fg-dim)"
++                    >Use your own ChatGPT plan or Claude subscription instead of
++                    API credit, through the subscription bridge</span
++                  >
++                  <button
++                    id="subs-refresh-btn"
++                    class="admin-action-btn admin-action-btn-ghost"
++                    onclick="loadSubscriptions(true)"
++                  >
++                    Check again
++                  </button>
++                </div>
++                <div id="subs-content" aria-live="polite">
++                  <div class="dashboard-empty">Loading...</div>
++                </div>
+               </div>
+ 
+               <!-- Models list section -->
+diff --git a/turnstone/core/settings_registry.py b/turnstone/core/settings_registry.py
+index c441ce4f..f3189273 100644
+--- a/turnstone/core/settings_registry.py
++++ b/turnstone/core/settings_registry.py
+@@ -1044,6 +1044,49 @@ def _build_registry() -> dict[str, SettingDef]:
+             "this short (5 minutes default) to limit blast radius if the process "
+             "is compromised; longer values reduce JWT re-mint frequency at minor risk.",
+         ),
++        # -- subscriptions --------------------------------------------------
++        SettingDef(
++            "subscriptions.bridge_url",
++            "str",
++            "",
++            "Subscription bridge URL (empty = Subscriptions section off)",
++            "subscriptions",
++            help="Root URL of a turnstone-subscription-bridge sidecar, for example "
++            "http://subbridge:8080. The bridge lets one person use their own ChatGPT "
++            "plan or Claude subscription as models instead of API credit. The Models "
++            "tab's Subscriptions section signs in, shows status and adds the models.",
++        ),
++        SettingDef(
++            "subscriptions.bridge_api_key",
++            "str",
++            "",
++            "API key the bridge expects (its SUBBRIDGE_API_KEY)",
++            "subscriptions",
++            is_secret=True,
++            help="Shared secret sent to the bridge on every call, and stored as the API "
++            "key of the model definitions the Subscriptions section creates.",
++        ),
++        SettingDef(
++            "subscriptions.auto_sync",
++            "bool",
++            False,
++            "Add new subscription models automatically",
++            "subscriptions",
++            help="When on, the console checks the bridge every hour and adds any model "
++            "your signed-in subscriptions offer that isn't defined yet. Removed models "
++            "are never deleted automatically.",
++        ),
++        SettingDef(
++            "subscriptions.context_window",
++            "int",
++            200000,
++            "Context window for subscription model definitions",
++            "subscriptions",
++            min_value=0,
++            help="Context window stored on the model definitions the Subscriptions "
++            "section creates. The plans don't publish their limits, so the default is "
++            "a conservative 200k tokens; edit a definition to change one model.",
++        ),
+     ]
+     return {d.key: d for d in defs}
+ 
+-- 
+2.53.0
+

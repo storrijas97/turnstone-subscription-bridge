@@ -19,8 +19,40 @@ Turnstone node ──openai-compatible──▶ subbridge:8080 ─┬─▶ api.
 | `GET /v1/models` | both (`claude-opus`, `claude-sonnet`, `claude-haiku`, `claude-fable`, plus your plan's GPT models) | |
 | `GET /health` | sign-in state, no auth | |
 
-Every `/v1` route needs `Authorization: Bearer $SUBBRIDGE_API_KEY`. No host port is
-published, so only containers on Turnstone's network can reach it.
+A small admin API lets Turnstone's console run the sign-ins and pick models:
+
+| Route | |
+|---|---|
+| `GET /admin/status[?refresh=1]` | ChatGPT and Claude Code sign-in state |
+| `GET /admin/models` | the models each signed-in subscription offers |
+| `POST /admin/chatgpt/login/start` | returns the OpenAI `authorize_url` |
+| `POST /admin/chatgpt/login/finish` | `{"redirect_url": ...}`: the address the browser ended on |
+| `POST /admin/chatgpt/logout` | revokes the refresh token and deletes the record |
+
+Every `/v1` and `/admin` route needs `Authorization: Bearer $SUBBRIDGE_API_KEY`. No host
+port is published, so only containers on Turnstone's network can reach it.
+
+## Turnstone UI (Models > Subscriptions)
+
+A companion Turnstone branch (`subscriptions`, see [TURNSTONE_PATCH.md](TURNSTONE_PATCH.md))
+adds a **Subscriptions** tab under Models:
+
+- **ChatGPT plan:** *Sign in with ChatGPT* opens OpenAI's page in a new tab. After you
+  approve, the browser lands on a `http://127.0.0.1:1455/auth/callback?...` page that
+  can't load. Paste that address into the box and press *Finish sign-in*. There's also
+  *Sign out*.
+- **Claude subscription:** shows whether Claude Code is signed in and on which plan.
+  There's deliberately no sign-in button: Anthropic doesn't allow apps to offer a
+  Claude login, so the tab shows the one-line `claude auth login` command to run on
+  the bridge host.
+- **Models:** tick the models you want from each subscription and press *Add
+  selected*, or *Add all*. Models already added are shown with their alias.
+- **Auto-sync (off by default):** adds models that newly appear, checking hourly. It
+  never removes models.
+
+It is configured in Settings > Subscriptions: `subscriptions.bridge_url` (for example
+`http://subbridge:8080`), `subscriptions.bridge_api_key` (secret) and
+`subscriptions.context_window`.
 
 ## Is this allowed?
 

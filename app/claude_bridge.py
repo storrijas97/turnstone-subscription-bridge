@@ -52,6 +52,12 @@ ALIASES = {
     "claude-haiku": "haiku",
     "claude-fable": "fable",
 }
+LABELS = {
+    "claude-opus": "Claude Opus (latest)",
+    "claude-sonnet": "Claude Sonnet (latest)",
+    "claude-haiku": "Claude Haiku (latest)",
+    "claude-fable": "Claude Fable (latest)",
+}
 EFFORTS = {"low", "medium", "high", "xhigh", "max"}
 STRIP_ENV = {
     "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_FOUNDRY_API_KEY",

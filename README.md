@@ -166,6 +166,20 @@ turns, so it is not byte-identical to an API conversation. Each request pays Cla
 Code's start-up cost (about 1–2 s). The context window is whatever the CLI's model
 route allows.
 
+## Tested
+
+Tested on 2026-12-08 against Turnstone 1.9.4 (`d5eae7ac`) with Claude Code 2.1.337.
+Each check was run through Turnstone's own `create_provider` / `create_streaming`
+code from a Turnstone node:
+
+- **ChatGPT plan** (`gpt-6.2-sol`): plain answers, parallel function calls, streaming,
+  encrypted-reasoning replay over a follow-up turn, and a forced token refresh with
+  refresh-token rotation all worked.
+- **Claude subscription** (`claude-haiku`, `claude-sonnet`, `claude-opus`): plain
+  answers, parallel tool calls, a tool-result round trip, image input and
+  `reasoning_effort` all worked. No Claude Code or MCP processes were left behind
+  after requests.
+
 ## Configuration
 
 | Variable | Default | |

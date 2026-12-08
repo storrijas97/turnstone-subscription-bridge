@@ -1,0 +1,41 @@
+# turnstone-subscription-bridge
+# Joins Turnstone's Docker network so Turnstone nodes reach it at http://subbridge:8080/v1.
+# No port is published on the host; nothing outside that network can reach it.
+services:
+  subbridge:
+    build: .
+    image: turnstone-subscription-bridge:local
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - bridge-data:/data              # ChatGPT credential record + host id (0600)
+      - claude-config:/home/app/.claude # Claude Code's own login and settings
+    networks:
+      turnstone:
+        aliases: [subbridge]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # One-off ChatGPT sign-in: `docker compose run --rm --service-ports chatgpt-login`
+  # Publishes the OAuth callback port on the host's loopback only.
+  chatgpt-login:
+    profiles: [login]
+    image: turnstone-subscription-bridge:local
+    env_file: .env
+    command: ["python", "/app/login_chatgpt.py"]
+    ports:
+      - "127.0.0.1:1455:1455"
+    volumes:
+      - bridge-data:/data
+
+volumes:
+  bridge-data:
+  claude-config:
+
+networks:
+  turnstone:
+    external: true
+    name: ${TURNSTONE_NETWORK:-turnstone_turnstone-net}

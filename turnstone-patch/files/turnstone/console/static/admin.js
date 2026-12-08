@@ -7464,56 +7464,67 @@ function _subsModelList(backend, info) {
   });
   return [
     list,
-    _subsEl("div", { style: "display: flex; gap: 8px; margin-top: 10px" }, [
-      _subsEl("button", {
-        class: "admin-action-btn",
-        text: "Add selected",
-        onclick: function () {
-          const picked = Array.prototype.map.call(
-            document.querySelectorAll(
-              'input[data-subs-backend="' +
-                backend +
-                '"]:checked:not(:disabled)',
-            ),
-            function (el) {
-              return el.value;
-            },
-          );
-          if (!picked.length) {
-            showToast("Tick at least one model first");
-            return;
-          }
-          _subsAddModels(backend, picked);
-        },
-      }),
-      allAdded
-        ? null
-        : _subsEl("button", {
-            class: "admin-action-btn admin-action-btn-ghost",
-            text: "Add all",
-            onclick: function () {
-              const flagged = models.filter(function (m) {
-                return m.note && !m.alias;
-              });
-              if (
-                flagged.length &&
-                !confirm(
-                  "Add all includes " +
-                    flagged
-                      .map(function (m) {
-                        return m.label || m.id;
-                      })
-                      .join(", ") +
-                    ": " +
-                    flagged[0].note +
-                    ". Add them anyway?",
+    // .admin-action-btn carries margin-left: auto (toolbar layout); reset it so
+    // the pair sits together at the right instead of spreading apart.
+    _subsEl(
+      "div",
+      {
+        style:
+          "display: flex; gap: 8px; margin-top: 10px; justify-content: flex-end",
+      },
+      [
+        _subsEl("button", {
+          class: "admin-action-btn",
+          style: "margin-left: 0",
+          text: "Add selected",
+          onclick: function () {
+            const picked = Array.prototype.map.call(
+              document.querySelectorAll(
+                'input[data-subs-backend="' +
+                  backend +
+                  '"]:checked:not(:disabled)',
+              ),
+              function (el) {
+                return el.value;
+              },
+            );
+            if (!picked.length) {
+              showToast("Tick at least one model first");
+              return;
+            }
+            _subsAddModels(backend, picked);
+          },
+        }),
+        allAdded
+          ? null
+          : _subsEl("button", {
+              class: "admin-action-btn admin-action-btn-ghost",
+              style: "margin-left: 0",
+              text: "Add all",
+              onclick: function () {
+                const flagged = models.filter(function (m) {
+                  return m.note && !m.alias;
+                });
+                if (
+                  flagged.length &&
+                  !confirm(
+                    "Add all includes " +
+                      flagged
+                        .map(function (m) {
+                          return m.label || m.id;
+                        })
+                        .join(", ") +
+                      ": " +
+                      flagged[0].note +
+                      ". Add them anyway?",
+                  )
                 )
-              )
-                return;
-              _subsAddModels(backend, "all");
-            },
-          }),
-    ]),
+                  return;
+                _subsAddModels(backend, "all");
+              },
+            }),
+      ],
+    ),
   ];
 }
 

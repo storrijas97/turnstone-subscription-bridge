@@ -1,7 +1,7 @@
 From e7c4c22a99a9a566dbbd1719b2def5c90d8b2100 Mon Sep 17 00:00:00 2001
 From: storrijas97 <sltorrij@iu.edu>
 Date: Tue, 8 Dec 2026 08:47:28 -0500
-Subject: [PATCH 1/2] feat(console): Models > Subscriptions for a subscription
+Subject: [PATCH 1/3] feat(console): Models > Subscriptions for a subscription
  bridge sidecar
 
 Adds a Subscriptions tab under Models that drives a
@@ -1158,7 +1158,7 @@ index c441ce4f..f3189273 100644
 From 9e51ce3f0b5b710deaee8be907041ac8fabb116c Mon Sep 17 00:00:00 2001
 From: storrijas97 <sltorrij@iu.edu>
 Date: Tue, 8 Dec 2026 08:58:57 -0500
-Subject: [PATCH 2/2] feat(console): group subscription models by family, carry
+Subject: [PATCH 2/3] feat(console): group subscription models by family, carry
  per-model effort support
 
 The bridge now reports each model the account offers (for Claude, the
@@ -1381,6 +1381,144 @@ index 6932d385..ff58c855 100644
                _subsAddModels(backend, "all");
              },
            }),
+-- 
+2.53.0
+
+
+From 34f4cd4532a59ac0f3a9f8afd0e904e4220e04b1 Mon Sep 17 00:00:00 2001
+From: storrijas97 <sltorrij@iu.edu>
+Date: Tue, 8 Dec 2026 09:26:58 -0500
+Subject: [PATCH 3/3] fix(console): keep the Subscriptions picker buttons
+ together
+
+.admin-action-btn has margin-left: auto for toolbars, which spread
+Add selected and Add all apart in the card. Reset the margin and
+right-align the row.
+---
+ turnstone/console/static/admin.js | 109 ++++++++++++++++--------------
+ 1 file changed, 60 insertions(+), 49 deletions(-)
+
+diff --git a/turnstone/console/static/admin.js b/turnstone/console/static/admin.js
+index ff58c855..9da4aa9c 100644
+--- a/turnstone/console/static/admin.js
++++ b/turnstone/console/static/admin.js
+@@ -7464,56 +7464,67 @@ function _subsModelList(backend, info) {
+   });
+   return [
+     list,
+-    _subsEl("div", { style: "display: flex; gap: 8px; margin-top: 10px" }, [
+-      _subsEl("button", {
+-        class: "admin-action-btn",
+-        text: "Add selected",
+-        onclick: function () {
+-          const picked = Array.prototype.map.call(
+-            document.querySelectorAll(
+-              'input[data-subs-backend="' +
+-                backend +
+-                '"]:checked:not(:disabled)',
+-            ),
+-            function (el) {
+-              return el.value;
+-            },
+-          );
+-          if (!picked.length) {
+-            showToast("Tick at least one model first");
+-            return;
+-          }
+-          _subsAddModels(backend, picked);
+-        },
+-      }),
+-      allAdded
+-        ? null
+-        : _subsEl("button", {
+-            class: "admin-action-btn admin-action-btn-ghost",
+-            text: "Add all",
+-            onclick: function () {
+-              const flagged = models.filter(function (m) {
+-                return m.note && !m.alias;
+-              });
+-              if (
+-                flagged.length &&
+-                !confirm(
+-                  "Add all includes " +
+-                    flagged
+-                      .map(function (m) {
+-                        return m.label || m.id;
+-                      })
+-                      .join(", ") +
+-                    ": " +
+-                    flagged[0].note +
+-                    ". Add them anyway?",
++    // .admin-action-btn carries margin-left: auto (toolbar layout); reset it so
++    // the pair sits together at the right instead of spreading apart.
++    _subsEl(
++      "div",
++      {
++        style:
++          "display: flex; gap: 8px; margin-top: 10px; justify-content: flex-end",
++      },
++      [
++        _subsEl("button", {
++          class: "admin-action-btn",
++          style: "margin-left: 0",
++          text: "Add selected",
++          onclick: function () {
++            const picked = Array.prototype.map.call(
++              document.querySelectorAll(
++                'input[data-subs-backend="' +
++                  backend +
++                  '"]:checked:not(:disabled)',
++              ),
++              function (el) {
++                return el.value;
++              },
++            );
++            if (!picked.length) {
++              showToast("Tick at least one model first");
++              return;
++            }
++            _subsAddModels(backend, picked);
++          },
++        }),
++        allAdded
++          ? null
++          : _subsEl("button", {
++              class: "admin-action-btn admin-action-btn-ghost",
++              style: "margin-left: 0",
++              text: "Add all",
++              onclick: function () {
++                const flagged = models.filter(function (m) {
++                  return m.note && !m.alias;
++                });
++                if (
++                  flagged.length &&
++                  !confirm(
++                    "Add all includes " +
++                      flagged
++                        .map(function (m) {
++                          return m.label || m.id;
++                        })
++                        .join(", ") +
++                      ": " +
++                      flagged[0].note +
++                      ". Add them anyway?",
++                  )
+                 )
+-              )
+-                return;
+-              _subsAddModels(backend, "all");
+-            },
+-          }),
+-    ]),
++                  return;
++                _subsAddModels(backend, "all");
++              },
++            }),
++      ],
++    ),
+   ];
+ }
+ 
 -- 
 2.53.0
 

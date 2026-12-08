@@ -54,6 +54,30 @@ It is configured in Settings > Subscriptions: `subscriptions.bridge_url` (for ex
 `http://subbridge:8080`), `subscriptions.bridge_api_key` (secret) and
 `subscriptions.context_window`.
 
+### Screenshots
+
+**Models > Subscriptions**, with both subscriptions signed in. Added models show their
+Turnstone alias; Claude models are grouped by family.
+
+![Models > Subscriptions tab](docs/screenshots/subscriptions-overview.png)
+
+**ChatGPT sign-in:** after *Sign in with ChatGPT*, paste the address the browser lands on.
+
+![ChatGPT sign-in with the paste-back box](docs/screenshots/subscriptions-chatgpt-sign-in.png)
+
+**Claude signed out:** the tab shows Claude Code's own sign-in command instead of a button.
+
+![Claude card when Claude Code is signed out](docs/screenshots/subscriptions-claude-signed-out.png)
+
+**Settings > Subscriptions**
+
+![Settings > Subscriptions section](docs/screenshots/settings-subscriptions.png)
+
+Captured from a live console with
+[`docs/screenshots/capture.py`](docs/screenshots/capture.py) (Playwright). Account emails
+are replaced with `you@example.com` before the page renders. The two sign-in screenshots
+use a signed-out status so the sign-in controls are visible.
+
 ## Is this allowed?
 
 This is designed for **one person using their own subscription on their own server**.

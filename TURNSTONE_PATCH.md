@@ -65,3 +65,8 @@ fan-out as *Sync to Nodes*.
 - **One person only.** These are personal subscriptions, and neither provider allows
   sharing them. A multi-user deployment should restrict these models (for example with
   model governance) to the subscriber.
+
+## Full files
+
+[`turnstone-patch/files/`](turnstone-patch/files/) holds complete copies of the five
+changed Turnstone files at the patch's final state, for reading on GitHub.

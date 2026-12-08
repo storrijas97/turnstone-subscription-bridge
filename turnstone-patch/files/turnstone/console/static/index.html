@@ -1,0 +1,4416 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>turnstone console</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%2315211f'/%3E%3Cpath%20d='M9%2020%2016%2012%2023%2020'%20fill='none'%20stroke='%236bb7a8'%20stroke-width='2.4'%20stroke-linecap='round'%20stroke-linejoin='round'/%3E%3Ccircle%20cx='16'%20cy='23.5'%20r='2.1'%20fill='%23e5a042'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/shared/fonts.css" />
+    <link rel="stylesheet" href="/shared/base.css" />
+    <link rel="stylesheet" href="/shared/ui-base.css" />
+    <link rel="stylesheet" href="/shared/chat.css" />
+    <link rel="stylesheet" href="/shared/conversation.css" />
+    <link rel="stylesheet" href="/shared/cards.css" />
+    <link rel="stylesheet" href="/static/style.css" />
+    <link rel="stylesheet" href="/shared/shell.css" />
+    <link rel="stylesheet" href="/shared/katex-0.19.1/katex.min.css" />
+    <link rel="stylesheet" href="/static/coordinator/coordinator.css" />
+    <link rel="stylesheet" href="/static/coordinator/coord-chrome.css" />
+    <link rel="stylesheet" href="/shared/interactive.css" />
+    <link rel="stylesheet" href="/shared/mcp_error.css" />
+    <link rel="stylesheet" href="/shared/preview.css" />
+    <link rel="stylesheet" href="/shared/filesystem.css" />
+    <link rel="stylesheet" href="/shared/hatch.css" />
+  </head>
+  <body>
+    <div id="header">
+      <h1>
+        <a
+          href="#"
+          id="header-home-link"
+          onclick="
+            showHome();
+            return false;
+          "
+          aria-label="Home (coordinator landing)"
+          >turnstone <span class="header-dim">console</span></a
+        >
+      </h1>
+      <span id="status-bar" role="status" aria-live="polite"></span>
+      <button
+        id="admin-btn"
+        class="header-btn"
+        onclick="showAdmin()"
+        title="User &amp; token administration"
+        aria-expanded="false"
+        aria-controls="view-admin"
+      >
+        admin
+      </button>
+      <button
+        id="logout-btn"
+        class="header-btn"
+        onclick="logout()"
+        style="display: none"
+      >
+        logout
+      </button>
+      <button
+        id="theme-toggle"
+        class="header-btn"
+        onclick="toggleTheme()"
+        aria-label="Toggle light/dark theme"
+      >
+        &#9790;
+      </button>
+    </div>
+
+    <nav
+      id="breadcrumb"
+      class="breadcrumb"
+      style="display: none"
+      aria-label="Breadcrumb"
+    >
+      <a
+        href="#"
+        id="breadcrumb-home"
+        onclick="
+          showHome();
+          return false;
+        "
+        >Cluster</a
+      >
+      <span class="breadcrumb-sep" aria-hidden="true">/</span>
+      <span id="breadcrumb-label" aria-current="page"></span>
+    </nav>
+
+    <div id="main">
+      <!-- HOME — coordinator-first landing.  The console's primary
+       workflow on page load is "start / continue a coordinator task".
+       Nodes are reached via the bottom-bar node picker; #view-filtered
+       remains for state/node drill-down deep-links. -->
+      <div id="view-home">
+        <!-- Persistent "start a new coordinator task" composer.  Visibility is
+         gated on the admin.coordinator permission (same rule the existing
+         +coordinator header button + modal use).  Submission errors surface
+         inline via #home-coord-error; the create endpoint falls back to
+         the registry default model when ``coordinator.model_alias`` is
+         unset, so no proactive readiness probe is needed. -->
+        <section
+          id="coord-composer-panel"
+          class="home-panel"
+          style="display: none"
+          aria-label="Start a new session"
+        >
+          <!-- Kind toggle — start a coordinator (console-local), an
+           interactive session (proxied to a node), or a scheduled task (an
+           interactive session the scheduler starts later, on a timer).
+           app.js gates each option by scope and hides the toggle when only
+           one is available. -->
+          <div
+            id="launcher-kinds"
+            class="launcher-kinds"
+            role="radiogroup"
+            aria-label="Session kind"
+          >
+            <button
+              type="button"
+              id="kind-coordinator"
+              class="kind-btn kind-btn--coord active"
+              role="radio"
+              aria-checked="true"
+              tabindex="0"
+            >
+              <span class="kind-led" aria-hidden="true"></span>
+              Coordinator
+            </button>
+            <button
+              type="button"
+              id="kind-interactive"
+              class="kind-btn kind-btn--int"
+              role="radio"
+              aria-checked="false"
+              tabindex="-1"
+            >
+              <span class="kind-led" aria-hidden="true"></span>
+              Interactive
+            </button>
+            <button
+              type="button"
+              id="kind-scheduled"
+              class="kind-btn kind-btn--sched"
+              role="radio"
+              aria-checked="false"
+              aria-controls="launcher-when"
+              tabindex="-1"
+            >
+              <span class="kind-led" aria-hidden="true"></span>
+              Scheduled
+            </button>
+          </div>
+          <!-- Composer DOM is built by shared_static/composer.js into this
+           mount — stacked layout (textarea above, options toggle +
+           Start button below) with Name + Skill in an Options
+           dropdown to match the webui dashboard composer's shape. -->
+          <!-- Scheduled kind only: the Runs builder (same template as the
+           admin shelf) sits between the kind toggle and the composer — it is
+           required input for this kind, so it precedes the task text and the
+           Schedule button rather than trailing them or hiding among the
+           options.  app.js reveals it per kind. -->
+          <section
+            id="launcher-when"
+            class="launcher-when"
+            aria-label="When to run"
+            hidden
+          >
+            <h3 class="launcher-when-title">When</h3>
+            <div id="launcher-when-mount"></div>
+          </section>
+          <div id="home-coord-composer-mount"></div>
+          <div
+            id="home-coord-error"
+            class="home-composer-error"
+            role="status"
+            aria-live="polite"
+          ></div>
+        </section>
+
+        <!-- Saved sessions — coordinators and interactive sessions with
+         history that no process has open.  Mirrors the interactive UI's
+         "Saved Workstreams" table (same /shared/cards.js table, same
+         /v1/api/workstreams/saved pages).  A coordinator row opens as a
+         pane after POST /open; an interactive row opens on its node.
+         Hidden until there is a list, a search or an error to show. -->
+        <section
+          id="saved-coordinators"
+          style="display: none"
+          aria-label="Saved sessions"
+        >
+          <div class="dash-header">
+            <span class="dash-header-title">SAVED SESSIONS</span>
+            <div class="saved-toolbar">
+              <input
+                id="coord-filter"
+                class="saved-filter"
+                type="search"
+                maxlength="256"
+                placeholder="Search name, project or ID&#x2026;"
+                aria-label="Search saved sessions"
+                autocomplete="off"
+              />
+              <button
+                id="coord-delete-btn"
+                class="ws-delete-btn"
+                onclick="startCoordDeleteMode()"
+                title="Delete saved sessions"
+              >
+                <span aria-hidden="true">&#x1f5d1;</span> Delete
+              </button>
+            </div>
+          </div>
+          <div
+            id="coord-saved-error"
+            class="dashboard-empty saved-error"
+            role="alert"
+            hidden
+          >
+            <span id="coord-saved-error-text"></span>
+            <button class="sh-btn" onclick="loadSavedCoordinators()">
+              Retry
+            </button>
+          </div>
+          <div class="dash-colheaders" id="coord-saved-colheaders"></div>
+          <div
+            class="dash-table"
+            id="saved-coord-cards"
+            role="group"
+            aria-label="Saved sessions"
+          ></div>
+          <div class="saved-pager-row">
+            <div
+              class="saved-footer"
+              id="coord-saved-footer"
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+            ></div>
+            <div
+              class="pagination"
+              id="coord-pagination"
+              style="display: none"
+            ></div>
+          </div>
+          <div id="coord-delete-bar" class="ws-delete-bar">
+            <span
+              class="ws-delete-count-label"
+              id="coord-delete-bar-count"
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+              >0 selected</span
+            >
+            <button
+              class="ws-delete-cancel-btn"
+              onclick="cancelCoordDeleteMode()"
+            >
+              Cancel
+            </button>
+            <button
+              class="ws-delete-selectall-btn"
+              id="coord-delete-bar-select-all"
+              onclick="toggleCoordSelectAll()"
+            >
+              Select All
+            </button>
+            <button
+              class="ws-delete-bar-btn"
+              id="coord-delete-bar-delete"
+              onclick="confirmCoordDeleteSelection()"
+              disabled
+            >
+              Delete Selected
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <!-- Schedule "When" builder — the timing control shared by the admin
+           schedule shelf and the dashboard launcher's Scheduled kind.  One
+           markup source: schedule_builder.js clones this template per
+           instance and prefixes every id, so both consumers can coexist
+           on the page.  Never rendered directly.  Carries no defaults: the
+           builder's reset() on mount writes defaultState() into every
+           control, so a value here would never be seen. -->
+      <template id="schedule-when-template">
+        <label id="when-runs-label">Runs</label>
+        <div
+          class="seg"
+          role="group"
+          aria-labelledby="when-runs-label"
+          id="when-seg"
+        >
+          <button type="button" data-mode="daily" aria-pressed="false">
+            Daily
+          </button>
+          <button type="button" data-mode="weekly" aria-pressed="false">
+            Weekly
+          </button>
+          <button type="button" data-mode="monthly" aria-pressed="false">
+            Monthly
+          </button>
+          <button type="button" data-mode="interval" aria-pressed="false">
+            Interval
+          </button>
+          <button type="button" data-mode="once" aria-pressed="false">
+            Once
+          </button>
+          <button type="button" data-mode="cron" aria-pressed="false">
+            Cron
+          </button>
+        </div>
+        <div data-when-pane="daily">
+          <label for="when-time-daily"
+            >At time
+            <span class="label-hint"
+              >— <span data-when-zone>UTC</span></span
+            ></label
+          >
+          <input id="when-time-daily" type="time" />
+        </div>
+        <div data-when-pane="weekly" hidden>
+          <label id="when-days-label">On days</label>
+          <div
+            class="chips"
+            id="when-days"
+            role="group"
+            aria-labelledby="when-days-label"
+          >
+            <button type="button" data-day="1" aria-pressed="false">
+              Mon
+            </button>
+            <button type="button" data-day="2" aria-pressed="false">
+              Tue
+            </button>
+            <button type="button" data-day="3" aria-pressed="false">
+              Wed
+            </button>
+            <button type="button" data-day="4" aria-pressed="false">
+              Thu
+            </button>
+            <button type="button" data-day="5" aria-pressed="false">
+              Fri
+            </button>
+            <button type="button" data-day="6" aria-pressed="false">
+              Sat
+            </button>
+            <button type="button" data-day="0" aria-pressed="false">
+              Sun
+            </button>
+          </div>
+          <label for="when-time-weekly"
+            >At time
+            <span class="label-hint"
+              >— <span data-when-zone>UTC</span></span
+            ></label
+          >
+          <input id="when-time-weekly" type="time" />
+        </div>
+        <div data-when-pane="monthly" hidden>
+          <div class="field-pair">
+            <div>
+              <label for="when-dom">On day</label>
+              <input id="when-dom" type="number" min="1" max="31" step="1" />
+            </div>
+            <div>
+              <label for="when-time-monthly"
+                >At time
+                <span class="label-hint"
+                  >— <span data-when-zone>UTC</span></span
+                ></label
+              >
+              <input id="when-time-monthly" type="time" />
+            </div>
+          </div>
+        </div>
+        <div data-when-pane="interval" hidden>
+          <div class="field-pair">
+            <div>
+              <label for="when-every">Every</label>
+              <input id="when-every" type="number" min="1" step="1" />
+            </div>
+            <div>
+              <label for="when-unit">Unit</label>
+              <select id="when-unit">
+                <option value="hours">hours</option>
+                <option value="minutes">minutes</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div data-when-pane="once" hidden>
+          <label for="when-at"
+            >Run at
+            <span class="label-hint">— your local time</span></label
+          >
+          <input id="when-at" type="datetime-local" />
+        </div>
+        <div data-when-pane="cron" hidden>
+          <label for="when-cron"
+            >Cron expression
+            <span class="label-hint"
+              >min hour day month weekday —
+              <span data-when-zone>UTC</span></span
+            ></label
+          >
+          <input
+            id="when-cron"
+            type="text"
+            class="sh-mono"
+            placeholder="0 9 * * MON-FRI"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </div>
+        <div class="readout">
+          <div class="readout-head">
+            <span class="readout-label">Next runs</span>
+            <span class="readout-desc" id="when-desc-out"></span>
+          </div>
+          <div
+            class="readout-rows"
+            id="when-runs-out"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          ></div>
+        </div>
+      </template>
+
+      <!-- FILTERED WORKSTREAMS -->
+      <div id="view-filtered" style="display: none">
+        <div class="dash-header">
+          <span class="dash-header-title" id="filtered-title">WORKSTREAMS</span>
+          <span class="dash-header-summary" id="filtered-summary"></span>
+        </div>
+        <div class="dash-colheaders" aria-hidden="true">
+          <span class="dash-col dash-col-state">STATE</span>
+          <span class="dash-col dash-col-name">NAME</span>
+          <span class="dash-col dash-col-model">MODEL</span>
+          <span class="dash-col dash-col-node">NODE</span>
+          <span class="dash-col dash-col-task">TASK</span>
+          <span class="dash-col dash-col-tokens">TOKENS</span>
+          <span class="dash-col dash-col-ctx">CTX</span>
+        </div>
+        <div
+          id="filtered-ws-table"
+          class="dash-table"
+          role="group"
+          aria-label="Workstreams"
+          aria-live="polite"
+        ></div>
+        <div id="filtered-pagination" class="pagination"></div>
+      </div>
+
+      <!-- ADMIN PANEL -->
+      <div id="view-admin" style="display: none">
+        <div id="admin-layout" class="admin-layout hatch-host">
+          <!-- Content area -->
+          <div id="admin-content" class="admin-content">
+            <!-- Users Tab -->
+            <div id="admin-users" class="admin-panel">
+              <div class="admin-toolbar">
+                <span class="section-header" style="margin: 0">USERS</span>
+                <button
+                  class="admin-action-btn"
+                  onclick="showCreateUserModal()"
+                >
+                  + Create user
+                </button>
+              </div>
+              <div class="admin-colheaders" aria-hidden="true">
+                <span class="admin-col admin-col-username">USERNAME</span>
+                <span class="admin-col admin-col-name">DISPLAY NAME</span>
+                <span class="admin-col admin-col-created">CREATED</span>
+                <span class="admin-col admin-col-actions">ACTIONS</span>
+              </div>
+              <div
+                id="admin-users-table"
+                role="list"
+                aria-label="Users"
+                aria-live="polite"
+              >
+                <div class="dashboard-empty">Loading users...</div>
+              </div>
+            </div>
+
+            <!-- Projects Tab -->
+            <div id="admin-projects" class="admin-panel" style="display: none">
+              <div class="admin-toolbar">
+                <span class="section-header" style="margin: 0">PROJECTS</span>
+                <button
+                  class="admin-action-btn"
+                  onclick="showCreateProjectModal()"
+                >
+                  + New project
+                </button>
+              </div>
+              <div class="admin-colheaders" aria-hidden="true">
+                <span class="admin-col admin-col-username">NAME</span>
+                <span class="admin-col admin-col-name">VISIBILITY</span>
+                <span class="admin-col admin-col-created">STATE</span>
+                <span class="admin-col admin-col-actions">ACTIONS</span>
+              </div>
+              <div
+                id="admin-projects-table"
+                role="list"
+                aria-label="Projects"
+                aria-live="polite"
+              >
+                <div class="dashboard-empty">Loading projects...</div>
+              </div>
+            </div>
+
+            <!-- Personas Tab -->
+            <div id="admin-personas" class="admin-panel" style="display: none">
+              <div class="admin-toolbar">
+                <span class="section-header" style="margin: 0">PERSONAS</span>
+                <button
+                  class="admin-action-btn"
+                  onclick="showCreatePersonaModal()"
+                >
+                  + New persona
+                </button>
+              </div>
+              <div class="admin-colheaders" aria-hidden="true">
+                <span class="admin-col admin-col-username">NAME</span>
+                <span class="admin-col admin-col-name">KINDS</span>
+                <span class="admin-col admin-col-created">ENVELOPE</span>
+                <span class="admin-col admin-col-created">STATE</span>
+                <span class="admin-col admin-col-actions">ACTIONS</span>
+              </div>
+              <div
+                id="admin-personas-table"
+                role="list"
+                aria-label="Personas"
+                aria-live="polite"
+              >
+                <div class="dashboard-empty">Loading personas...</div>
+              </div>
+            </div>
+
+            <!-- Tokens Tab -->
+            <div id="admin-tokens" class="admin-panel" style="display: none">
+              <div class="admin-toolbar">
+                <span class="section-header" style="margin: 0">API TOKENS</span>
+                <label for="admin-token-user" class="sr-only"
+                  >Filter tokens by user</label
+                >
+                <select id="admin-token-user" onchange="loadAdminTokens()">
+                  <option value="">Select user...</option>
+                </select>
+                <button
+                  class="admin-action-btn"
+                  onclick="showCreateTokenModal()"
+                >
+                  + Create token
+                </button>
+              </div>
+              <div class="admin-colheaders" aria-hidden="true">
+                <span class="admin-col admin-col-prefix">PREFIX</span>
+                <span class="admin-col admin-col-tname">NAME</span>
+                <span class="admin-col admin-col-scopes">SCOPES</span>
+                <span class="admin-col admin-col-created">CREATED</span>
+                <span class="admin-col admin-col-expires">EXPIRES</span>
+                <span class="admin-col admin-col-actions">ACTIONS</span>
+              </div>
+              <div
+                id="admin-tokens-table"
+                role="list"
+                aria-label="Tokens"
+                aria-live="polite"
+              >
+                <div class="dashboard-empty">Select a user to view tokens</div>
+              </div>
+            </div>
+
+            <!-- Channels Tab -->
+            <div id="admin-channels" class="admin-panel" style="display: none">
+              <div class="admin-toolbar">
+                <span class="section-header" style="margin: 0"
+                  >CHANNEL LINKS</span
+                >
+                <label for="admin-channel-user" class="sr-only"
+                  >Filter channels by user</label
+                >
+                <select id="admin-channel-user" onchange="loadAdminChannels()">
+                  <option value="">Select user...</option>
+                </select>
+                <button
+                  class="admin-action-btn"
+                  onclick="showCreateChannelModal()"
+                >
+                  + Link channel
+                </button>
+              </div>
+              <div class="admin-colheaders" aria-hidden="true">
+                <span class="admin-col admin-col-chtype">CHANNEL</span>
+                <span class="admin-col admin-col-chuid">EXTERNAL ID</span>
+                <span class="admin-col admin-col-created">LINKED</span>
+                <span class="admin-col admin-col-actions">ACTIONS</span>
+              </div>
+              <div
+                id="admin-channels-table"
+                role="list"
+                aria-label="Channel links"
+                aria-live="polite"
+              >
+                <div class="dashboard-empty">
+                  Select a user to view channel links
+                </div>
+              </div>
+            </div>
+
+            <!-- Schedules Tab -->
+            <div id="admin-schedules" class="admin-panel" style="display: none">
+              <div class="admin-toolbar">
+                <span class="section-header" style="margin: 0"
+                  >SCHEDULED TASKS</span
+                >
+                <button
+                  class="admin-action-btn"
+                  onclick="showCreateScheduleModal()"
+                >
+                  + New schedule
+                </button>
+              </div>
+              <div class="admin-colheaders" aria-hidden="true">
+                <span class="admin-col admin-col-sname">NAME</span>
+                <span class="admin-col admin-col-stype">TYPE</span>
+                <span class="admin-col admin-col-sschedule">SCHEDULE</span>
+                <span class="admin-col admin-col-starget">TARGET</span>
+                <span class="admin-col admin-col-snext">NEXT RUN</span>
+                <span class="admin-col admin-col-sstatus">STATUS</span>
+                <span class="admin-col admin-col-actions">ACTIONS</span>
+              </div>
+              <div
+                id="admin-schedules-table"
+                role="list"
+                aria-label="Scheduled tasks"
+                aria-live="polite"
+              >
+                <div class="dashboard-empty">Loading schedules...</div>
+              </div>
+            </div>
+
+            <!-- Watches Tab -->
+            <div id="admin-watches" class="admin-panel" style="display: none">
+              <div class="admin-toolbar">
+                <span class="section-header" style="margin: 0">WATCHES</span>
+                <label for="admin-watch-node" class="sr-only"
+                  >Filter watches by node</label
+                >
+                <select id="admin-watch-node" onchange="loadAdminWatches()">
+                  <option value="">All nodes</option>
+                </select>
+              </div>
+              <div class="admin-colheaders" aria-hidden="true">
+                <span class="admin-col admin-col-wname">NAME</span>
+                <span class="admin-col admin-col-wnode">NODE</span>
+                <span class="admin-col admin-col-wcmd">COMMAND</span>
+                <span class="admin-col admin-col-winterval">INTERVAL</span>
+                <span class="admin-col admin-col-wpoll">POLL</span>
+                <span class="admin-col admin-col-wcond">CONDITION</span>
+                <span class="admin-col admin-col-wstatus">STATUS</span>
+                <span class="admin-col admin-col-actions">ACTIONS</span>
+              </div>
+              <div
+                id="admin-watches-table"
+                role="list"
+                aria-label="Watches"
+                aria-live="polite"
+              >
+                <div class="dashboard-empty">Loading watches...</div>
+              </div>
+            </div>
+
+            <!-- Roles Tab -->
+            <div id="admin-roles" class="admin-panel" style="display: none">
+              <div class="admin-toolbar">
+                <span class="section-header" style="margin: 0">ROLES</span>
+                <button
+                  class="admin-action-btn"
+                  onclick="showCreateRoleModal()"
+                >
+                  + Create role
+                </button>
+              </div>
+              <div class="admin-colheaders" aria-hidden="true">
+                <span class="admin-col admin-col-rname">NAME</span>
+                <span class="admin-col admin-col-rperms">PERMISSIONS</span>
+                <span class="admin-col admin-col-actions">ACTIONS</span>
+              </div>
+              <div
+                id="admin-roles-table"
+                role="list"
+                aria-label="Roles"
+                aria-live="polite"
+              >
+                <div class="dashboard-empty">Loading roles...</div>
+              </div>
+            </div>
+
+            <!-- Policies Tab -->
+            <div id="admin-policies" class="admin-panel" style="display: none">
+              <div class="admin-toolbar">
+                <span class="section-header" style="margin: 0"
+                  >TOOL POLICIES</span
+                >
+                <button
+                  class="admin-action-btn"
+                  onclick="showCreatePolicyModal()"
+                >
+                  + Create policy
+                </button>
+              </div>
+              <div class="admin-colheaders" aria-hidden="true">
+                <span class="admin-col admin-col-pname">NAME</span>
+                <span class="admin-col admin-col-ppattern">PATTERN</span>
+                <span class="admin-col admin-col-paction">ACTION</span>
+                <span class="admin-col admin-col-ppriority">PRI</span>
+                <span class="admin-col admin-col-pstatus">STATUS</span>
+                <span class="admin-col admin-col-actions">ACTIONS</span>
+              </div>
+              <div
+                id="admin-policies-table"
+                role="list"
+                aria-label="Tool policies"
+                aria-live="polite"
+              >
+                <div class="dashboard-empty">Loading policies...</div>
+              </div>
+            </div>
+
+            <!-- Prompt Policies Tab -->
+            <div
+              id="admin-prompt-policies"
+              class="admin-panel"
+              style="display: none"
+            >
+              <div class="admin-toolbar">
+                <span class="section-header" style="margin: 0">PROMPTS</span>
+                <button
+                  class="admin-action-btn"
+                  onclick="showCreatePromptPolicyModal()"
+                >
+                  + Create prompt
+                </button>
+              </div>
+              <div class="admin-colheaders" aria-hidden="true">
+                <span class="admin-col admin-col-pname">NAME</span>
+                <span class="admin-col admin-col-ppattern">TOOL GATE</span>
+                <span class="admin-col admin-col-ppriority">PRI</span>
+                <span class="admin-col admin-col-pstatus">STATUS</span>
+                <span class="admin-col admin-col-actions">ACTIONS</span>
+              </div>
+              <div
+                id="admin-prompt-policies-table"
+                role="list"
+                aria-label="Prompt policies"
+                aria-live="polite"
+              >
+                <div class="dashboard-empty">Loading prompt policies...</div>
+              </div>
+            </div>
+
+            <!-- Judge Tab -->
+            <div id="admin-judge" class="admin-panel" style="display: none">
+              <div class="admin-toolbar">
+                <span class="section-header" style="margin: 0">JUDGE</span>
+              </div>
+
+              <!-- Sub-panel switcher -->
+              <div
+                class="admin-subtab-switcher"
+                role="tablist"
+                aria-label="Judge sections"
+              >
+                <button
+                  id="judge-tab-settings"
+                  class="admin-subtab-btn active"
+                  role="tab"
+                  aria-selected="true"
+                  aria-controls="judge-settings-section"
+                  tabindex="0"
+                  data-section="judge-settings"
+                  onclick="switchJudgeSection('judge-settings')"
+                >
+                  Settings
+                </button>
+                <button
+                  id="judge-tab-heuristic"
+                  class="admin-subtab-btn"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="judge-heuristic-section"
+                  tabindex="-1"
+                  data-section="judge-heuristic"
+                  onclick="switchJudgeSection('judge-heuristic')"
+                >
+                  Heuristic Rules
+                </button>
+                <button
+                  id="judge-tab-output-guard"
+                  class="admin-subtab-btn"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="judge-output-guard-section"
+                  tabindex="-1"
+                  data-section="judge-output-guard"
+                  onclick="switchJudgeSection('judge-output-guard')"
+                >
+                  Output Guard
+                </button>
+              </div>
+
+              <!-- Settings section -->
+              <div
+                id="judge-settings-section"
+                class="judge-section"
+                role="tabpanel"
+                aria-labelledby="judge-tab-settings"
+              >
+                <div id="judge-settings-container" style="max-width: 600px">
+                  <div class="dashboard-empty">Loading settings...</div>
+                </div>
+              </div>
+
+              <!-- Heuristic Rules section -->
+              <div
+                id="judge-heuristic-section"
+                class="judge-section"
+                role="tabpanel"
+                aria-labelledby="judge-tab-heuristic"
+                style="display: none"
+              >
+                <div class="admin-toolbar" style="margin-bottom: 12px">
+                  <span style="font-size: 13px; color: var(--fg-dim)"
+                    >Pattern rules for pre-execution intent validation</span
+                  >
+                  <button
+                    class="admin-action-btn"
+                    onclick="showCreateHeuristicRuleModal()"
+                  >
+                    + Add rule
+                  </button>
+                </div>
+                <div class="admin-colheaders" aria-hidden="true">
+                  <span class="admin-col">NAME</span>
+                  <span class="admin-col admin-col-htier">TIER</span>
+                  <span class="admin-col admin-col-hrisk">RISK</span>
+                  <span class="admin-col">TOOL</span>
+                  <span class="admin-col admin-col-hrec">REC.</span>
+                  <span class="admin-col">SOURCE</span>
+                  <span class="admin-col">STATUS</span>
+                  <span class="admin-col">ACTIONS</span>
+                </div>
+                <div
+                  id="judge-heuristic-table-container"
+                  role="list"
+                  aria-label="Heuristic rules"
+                  aria-live="polite"
+                >
+                  <div class="dashboard-empty">Loading rules...</div>
+                </div>
+              </div>
+
+              <!-- Output Guard Patterns section -->
+              <div
+                id="judge-output-guard-section"
+                class="judge-section"
+                role="tabpanel"
+                aria-labelledby="judge-tab-output-guard"
+                style="display: none"
+              >
+                <div class="admin-toolbar" style="margin-bottom: 12px">
+                  <span style="font-size: 13px; color: var(--fg-dim)"
+                    >Regex patterns for post-execution output scanning</span
+                  >
+                  <button
+                    class="admin-action-btn"
+                    onclick="showCreateOutputGuardPatternModal()"
+                  >
+                    + Add pattern
+                  </button>
+                </div>
+                <div class="admin-colheaders" aria-hidden="true">
+                  <span class="admin-col">NAME</span>
+                  <span class="admin-col">CATEGORY</span>
+                  <span class="admin-col admin-col-ogrisk">RISK</span>
+                  <span class="admin-col admin-col-ogflag">FLAG</span>
+                  <span class="admin-col">SOURCE</span>
+                  <span class="admin-col">STATUS</span>
+                  <span class="admin-col">ACTIONS</span>
+                </div>
+                <div
+                  id="judge-og-table-container"
+                  role="list"
+                  aria-label="Output guard patterns"
+                  aria-live="polite"
+                >
+                  <div class="dashboard-empty">Loading patterns...</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Skills Tab -->
+            <div id="admin-skills" class="admin-panel" style="display: none">
+              <div class="admin-toolbar">
+                <span class="section-header" style="margin: 0">SKILLS</span>
+                <div
+                  class="mcp-view-toggle"
+                  role="tablist"
+                  aria-label="Skills view"
+                >
+                  <button
+                    class="mcp-view-btn active"
+                    id="skill-tab-installed"
+                    data-skill-view="installed"
+                    role="tab"
+                    aria-selected="true"
+                    aria-controls="skill-view-installed"
+                    tabindex="0"
+                    onclick="switchSkillView('installed')"
+                  >
+                    Installed
+                  </button>
+                  <button
+                    class="mcp-view-btn"
+                    id="skill-tab-discover"
+                    data-skill-view="discover"
+                    role="tab"
+                    aria-selected="false"
+                    aria-controls="skill-view-discover"
+                    tabindex="-1"
+                    onclick="switchSkillView('discover')"
+                  >
+                    Discover
+                  </button>
+                </div>
+                <span id="skill-installed-toolbar">
+                  <button
+                    class="admin-action-btn"
+                    onclick="showCreateTemplateModal()"
+                  >
+                    + Create skill
+                  </button>
+                </span>
+              </div>
+              <!-- Installed view -->
+              <div
+                id="skill-view-installed"
+                role="tabpanel"
+                aria-labelledby="skill-tab-installed"
+              >
+                <div class="admin-colheaders" aria-hidden="true">
+                  <span class="admin-col admin-col-tmcat">CATEGORY</span>
+                  <span class="admin-col admin-col-tmname">NAME</span>
+                  <span class="admin-col admin-col-tmrisk">RISK</span>
+                  <span class="admin-col admin-col-actions">ACTIONS</span>
+                </div>
+                <div
+                  id="admin-skills-table"
+                  role="list"
+                  aria-label="Skills"
+                  aria-live="polite"
+                >
+                  <div class="dashboard-empty">No skills configured</div>
+                </div>
+              </div>
+              <!-- Discover view -->
+              <div
+                id="skill-view-discover"
+                role="tabpanel"
+                aria-labelledby="skill-tab-discover"
+                style="display: none"
+              >
+                <div class="mcp-registry-notice" role="note">
+                  <span class="mcp-registry-notice-icon" aria-hidden="true">
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+                      <circle cx="8" cy="8" r="6.5" stroke="currentColor" />
+                      <path d="M8 7v4" stroke="currentColor" />
+                      <circle cx="8" cy="4.5" r="0.7" fill="currentColor" />
+                    </svg>
+                  </span>
+                  Skills are community-published and not vetted by Turnstone.<br />
+                  <span style="margin-left: 19px"
+                    >Review source content before installing.</span
+                  >
+                </div>
+                <div class="mcp-registry-search">
+                  <input
+                    id="skill-discover-q"
+                    type="search"
+                    placeholder="Search skills..."
+                    autocomplete="off"
+                    aria-label="Search skills"
+                    onkeydown="
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        searchSkillDiscover();
+                      }
+                    "
+                  />
+                  <button
+                    id="skill-discover-search-btn"
+                    class="admin-action-btn"
+                    onclick="searchSkillDiscover()"
+                  >
+                    Search
+                  </button>
+                  <button
+                    class="admin-action-btn admin-action-btn-ghost"
+                    onclick="showGitHubImportModal()"
+                  >
+                    Import from GitHub
+                  </button>
+                </div>
+                <div
+                  id="skill-discover-results"
+                  role="list"
+                  aria-label="Discovered skills"
+                >
+                  <div class="dashboard-empty">
+                    Search external registries to discover and install skills
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Usage Tab -->
+            <div id="admin-usage" class="admin-panel" style="display: none">
+              <div class="admin-toolbar">
+                <span class="section-header" style="margin: 0">USAGE</span>
+                <div
+                  class="usage-range-group"
+                  role="group"
+                  aria-label="Time range"
+                >
+                  <button
+                    class="usage-range-btn"
+                    data-range="24h"
+                    aria-pressed="false"
+                    onclick="setUsageRange('24h')"
+                  >
+                    24h
+                  </button>
+                  <button
+                    class="usage-range-btn active"
+                    data-range="7d"
+                    aria-pressed="true"
+                    onclick="setUsageRange('7d')"
+                  >
+                    7d
+                  </button>
+                  <button
+                    class="usage-range-btn"
+                    data-range="30d"
+                    aria-pressed="false"
+                    onclick="setUsageRange('30d')"
+                  >
+                    30d
+                  </button>
+                </div>
+                <div
+                  class="usage-range-group"
+                  role="group"
+                  aria-label="Group by"
+                >
+                  <button
+                    class="usage-group-btn active"
+                    data-group="day"
+                    aria-pressed="true"
+                    onclick="setUsageGroupBy('day')"
+                  >
+                    day
+                  </button>
+                  <button
+                    class="usage-group-btn"
+                    data-group="model"
+                    aria-pressed="false"
+                    onclick="setUsageGroupBy('model')"
+                  >
+                    model
+                  </button>
+                  <button
+                    class="usage-group-btn"
+                    data-group="user"
+                    aria-pressed="false"
+                    onclick="setUsageGroupBy('user')"
+                  >
+                    user
+                  </button>
+                </div>
+              </div>
+              <div id="admin-usage-content">
+                <div class="dashboard-empty">Loading usage data...</div>
+              </div>
+            </div>
+
+            <!-- Audit Tab -->
+            <div id="admin-audit" class="admin-panel" style="display: none">
+              <div class="admin-toolbar">
+                <span class="section-header" style="margin: 0">AUDIT LOG</span>
+                <label for="audit-action-filter" class="sr-only"
+                  >Filter by action</label
+                >
+                <select id="audit-action-filter" onchange="loadGovAudit()">
+                  <option value="">All actions</option>
+                  <option value="user.create">user.create</option>
+                  <option value="user.delete">user.delete</option>
+                  <option value="token.create">token.create</option>
+                  <option value="token.revoke">token.revoke</option>
+                  <option value="role.create">role.create</option>
+                  <option value="role.update">role.update</option>
+                  <option value="role.delete">role.delete</option>
+                  <option value="role.assign">role.assign</option>
+                  <option value="role.unassign">role.unassign</option>
+                  <option value="policy.create">policy.create</option>
+                  <option value="policy.update">policy.update</option>
+                  <option value="policy.delete">policy.delete</option>
+                  <option value="skill.create">skill.create</option>
+                  <option value="skill.update">skill.update</option>
+                  <option value="skill.delete">skill.delete</option>
+                </select>
+                <label for="audit-user-filter" class="sr-only"
+                  >Filter by user</label
+                >
+                <select id="audit-user-filter" onchange="loadGovAudit()">
+                  <option value="">All users</option>
+                </select>
+              </div>
+              <div class="admin-colheaders" aria-hidden="true">
+                <span class="admin-col admin-col-atime">TIME</span>
+                <span class="admin-col admin-col-auser">USER</span>
+                <span class="admin-col admin-col-aaction">ACTION</span>
+                <span class="admin-col admin-col-aresource">RESOURCE</span>
+                <span class="admin-col admin-col-adetail">DETAIL</span>
+              </div>
+              <div
+                id="admin-audit-table"
+                role="list"
+                aria-label="Audit events"
+                aria-live="polite"
+              >
+                <div class="dashboard-empty">Loading audit log...</div>
+              </div>
+            </div>
+
+            <!-- Memories Tab -->
+            <div id="admin-memories" class="admin-panel" style="display: none">
+              <div class="admin-toolbar">
+                <span class="section-header" style="margin: 0">MEMORIES</span>
+                <div class="admin-toolbar-filters">
+                  <select
+                    id="mem-filter-type"
+                    onchange="loadAdminMemories()"
+                    aria-label="Filter by type"
+                  >
+                    <option value="">All types</option>
+                    <option value="user">user</option>
+                    <option value="general">general</option>
+                    <option value="feedback">feedback</option>
+                    <option value="reference">reference</option>
+                  </select>
+                  <select
+                    id="mem-filter-scope"
+                    onchange="loadAdminMemories()"
+                    aria-label="Filter by scope"
+                  >
+                    <option value="">All scopes</option>
+                    <option value="global">global</option>
+                    <option value="workstream">workstream</option>
+                    <option value="user">user</option>
+                    <option value="coordinator">coordinator</option>
+                    <option value="project">project</option>
+                  </select>
+                  <input
+                    id="mem-search"
+                    type="search"
+                    placeholder="Search memories…"
+                    aria-label="Search memories"
+                    autocomplete="off"
+                  />
+                </div>
+              </div>
+              <div
+                id="memory-index-warning"
+                class="sh-alert"
+                role="alert"
+                aria-live="polite"
+                style="display: none"
+              ></div>
+              <div class="admin-colheaders" aria-hidden="true">
+                <span class="admin-col admin-col-mname">NAME</span>
+                <span class="admin-col admin-col-mtype">TYPE</span>
+                <span class="admin-col admin-col-mscope">SCOPE</span>
+                <span class="admin-col admin-col-mdesc">DESCRIPTION</span>
+                <span class="admin-col admin-col-mupdated">UPDATED</span>
+                <span class="admin-col admin-col-actions">ACTIONS</span>
+              </div>
+              <div
+                id="admin-memories-table"
+                role="list"
+                aria-label="Memories"
+                aria-live="polite"
+              >
+                <div class="dashboard-empty">Loading…</div>
+              </div>
+            </div>
+
+            <!-- Models Tab -->
+            <div id="admin-models" class="admin-panel" style="display: none">
+              <div class="admin-toolbar">
+                <span class="section-header" style="margin: 0">MODELS</span>
+              </div>
+
+              <!-- Sub-panel switcher -->
+              <div
+                class="admin-subtab-switcher"
+                role="tablist"
+                aria-label="Models sections"
+              >
+                <button
+                  id="models-tab-list"
+                  class="admin-subtab-btn active"
+                  role="tab"
+                  aria-selected="true"
+                  aria-controls="models-list-section"
+                  tabindex="0"
+                  data-section="models-list"
+                  onclick="switchModelsSection('models-list')"
+                >
+                  Definitions
+                </button>
+                <button
+                  id="models-tab-roles"
+                  class="admin-subtab-btn"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="models-roles-section"
+                  tabindex="-1"
+                  data-section="models-roles"
+                  onclick="switchModelsSection('models-roles')"
+                >
+                  Roles
+                </button>
+                <button
+                  id="models-tab-subscriptions"
+                  class="admin-subtab-btn"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="models-subscriptions-section"
+                  tabindex="-1"
+                  data-section="models-subscriptions"
+                  onclick="switchModelsSection('models-subscriptions')"
+                >
+                  Subscriptions
+                </button>
+              </div>
+
+              <!-- Subscriptions section (turnstone-subscription-bridge) -->
+              <div
+                id="models-subscriptions-section"
+                class="models-section"
+                role="tabpanel"
+                aria-labelledby="models-tab-subscriptions"
+                style="display: none"
+              >
+                <div class="admin-toolbar" style="margin-bottom: 12px">
+                  <span style="font-size: 13px; color: var(--fg-dim)"
+                    >Use your own ChatGPT plan or Claude subscription instead of
+                    API credit, through the subscription bridge</span
+                  >
+                  <button
+                    id="subs-refresh-btn"
+                    class="admin-action-btn admin-action-btn-ghost"
+                    onclick="loadSubscriptions(true)"
+                  >
+                    Check again
+                  </button>
+                </div>
+                <div id="subs-content" aria-live="polite">
+                  <div class="dashboard-empty">Loading...</div>
+                </div>
+              </div>
+
+              <!-- Models list section -->
+              <div
+                id="models-list-section"
+                class="models-section"
+                role="tabpanel"
+                aria-labelledby="models-tab-list"
+              >
+                <div class="admin-toolbar" style="margin-bottom: 12px">
+                  <span style="font-size: 13px; color: var(--fg-dim)"
+                    >Model definitions used by sessions across the cluster</span
+                  >
+                  <button
+                    id="model-sync-btn"
+                    class="admin-action-btn admin-action-btn-ghost"
+                    onclick="reloadModelNodes()"
+                    title="Push model config to all cluster nodes"
+                  >
+                    Sync to Nodes
+                  </button>
+                  <button
+                    class="admin-action-btn"
+                    onclick="showCreateModelModal()"
+                  >
+                    + Add Model
+                  </button>
+                </div>
+                <div class="admin-colheaders models-grid" aria-hidden="true">
+                  <span class="admin-col">ALIAS</span>
+                  <span class="admin-col">MODEL</span>
+                  <span class="admin-col">PROVIDER</span>
+                  <span class="admin-col">CTX WINDOW</span>
+                  <span class="admin-col">STATUS</span>
+                  <span class="admin-col">ACTIONS</span>
+                </div>
+                <div
+                  id="admin-models-table"
+                  role="list"
+                  aria-label="Model definitions"
+                  aria-live="polite"
+                >
+                  <div class="dashboard-empty">Loading...</div>
+                </div>
+              </div>
+
+              <!-- Roles section (Coordinator / Judge / future perception roles) -->
+              <div
+                id="models-roles-section"
+                class="models-section"
+                role="tabpanel"
+                aria-labelledby="models-tab-roles"
+                style="display: none"
+              >
+                <div style="margin-bottom: 12px">
+                  <span style="font-size: 13px; color: var(--fg-dim)"
+                    >Per-role model assignments. Empty = use the default
+                    model.</span
+                  >
+                </div>
+                <div
+                  id="admin-models-roles-container"
+                  aria-live="polite"
+                  style="max-width: 720px"
+                >
+                  <div class="dashboard-empty">Loading&hellip;</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Node Metadata Tab -->
+            <div
+              id="admin-node-metadata"
+              class="admin-panel"
+              style="display: none"
+            >
+              <div class="admin-toolbar">
+                <span class="section-header" style="margin: 0"
+                  >NODE METADATA</span
+                >
+                <button
+                  type="button"
+                  class="settings-expand-all"
+                  aria-controls="admin-node-metadata-content"
+                  onclick="toggleAllSections(this)"
+                  disabled
+                >
+                  expand all
+                </button>
+              </div>
+              <div
+                id="admin-node-metadata-content"
+                role="list"
+                aria-label="Node metadata"
+                aria-live="polite"
+              >
+                <div class="dashboard-empty">Loading&hellip;</div>
+              </div>
+            </div>
+
+            <!-- Settings Tab -->
+            <div id="admin-settings" class="admin-panel" style="display: none">
+              <div class="admin-toolbar">
+                <span class="section-header" style="margin: 0">SETTINGS</span>
+                <button
+                  type="button"
+                  class="settings-expand-all"
+                  aria-controls="admin-settings-content"
+                  onclick="toggleAllSections(this)"
+                  disabled
+                >
+                  expand all
+                </button>
+                <a
+                  href="/docs#/System:%20Settings"
+                  target="_blank"
+                  rel="noopener"
+                  class="settings-docs-link"
+                  title="Settings API reference"
+                  >docs</a
+                >
+              </div>
+              <div id="admin-settings-content">
+                <div class="dashboard-empty">Loading&hellip;</div>
+              </div>
+            </div>
+
+            <!-- TLS Tab -->
+            <div id="admin-tls" class="admin-panel" style="display: none">
+              <div class="admin-toolbar">
+                <span class="section-header" style="margin: 0"
+                  >TLS / CERTIFICATES</span
+                >
+              </div>
+              <div id="tls-ca-status"></div>
+              <div
+                class="admin-colheaders admin-colheaders-tls"
+                aria-hidden="true"
+              >
+                <span class="admin-col">DOMAIN</span>
+                <span class="admin-col">SANS</span>
+                <span class="admin-col">ISSUED</span>
+                <span class="admin-col">EXPIRES</span>
+                <span class="admin-col admin-col-actions">ACTIONS</span>
+              </div>
+              <div
+                id="tls-cert-list"
+                role="list"
+                aria-label="TLS certificates"
+                aria-live="polite"
+              >
+                <div class="dashboard-empty">Loading&hellip;</div>
+              </div>
+            </div>
+
+            <div id="admin-mcp" class="admin-panel" style="display: none">
+              <div class="admin-toolbar">
+                <span class="section-header">MCP</span>
+                <div
+                  class="mcp-view-toggle"
+                  role="tablist"
+                  aria-label="MCP view"
+                >
+                  <button
+                    class="mcp-view-btn active"
+                    data-mcp-view="servers"
+                    role="tab"
+                    aria-selected="true"
+                    aria-controls="mcp-view-servers"
+                    tabindex="0"
+                    onclick="switchMcpView('servers')"
+                  >
+                    Servers
+                  </button>
+                  <button
+                    class="mcp-view-btn"
+                    data-mcp-view="registry"
+                    role="tab"
+                    aria-selected="false"
+                    aria-controls="mcp-view-registry"
+                    tabindex="-1"
+                    onclick="switchMcpView('registry')"
+                  >
+                    Discover
+                  </button>
+                </div>
+                <span id="mcp-servers-toolbar">
+                  <button
+                    id="mcp-sync-btn"
+                    class="admin-action-btn admin-action-btn-ghost"
+                    onclick="reloadMcpNodes()"
+                    title="Push MCP server config to all cluster nodes and reconnect"
+                  >
+                    Sync to Nodes
+                  </button>
+                  <button
+                    class="admin-action-btn admin-action-btn-ghost"
+                    onclick="showImportMcpModal()"
+                  >
+                    Import JSON
+                  </button>
+                  <button
+                    class="admin-action-btn"
+                    onclick="showCreateMcpModal()"
+                  >
+                    + Add Server
+                  </button>
+                </span>
+              </div>
+              <div id="mcp-view-servers" role="tabpanel">
+                <div class="admin-colheaders mcp-grid" aria-hidden="true">
+                  <span class="admin-col admin-col-mname">NAME</span>
+                  <span class="admin-col admin-col-mtransport">TRANSPORT</span>
+                  <span class="admin-col admin-col-mtools">TOOLS</span>
+                  <span class="admin-col admin-col-mres">RES</span>
+                  <span class="admin-col admin-col-mprompts">PROMPTS</span>
+                  <span class="admin-col admin-col-mstatus">STATUS</span>
+                  <span class="admin-col admin-col-mactions">ACTIONS</span>
+                </div>
+                <div id="admin-mcp-table" role="list" aria-label="MCP servers">
+                  <div class="dashboard-empty">Loading...</div>
+                </div>
+              </div>
+              <div id="mcp-view-registry" role="tabpanel" style="display: none">
+                <div class="mcp-registry-notice" role="note">
+                  <span class="mcp-registry-notice-icon" aria-hidden="true">
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+                      <circle cx="8" cy="8" r="6.5" stroke="currentColor" />
+                      <path d="M8 7v4" stroke="currentColor" />
+                      <circle cx="8" cy="4.5" r="0.7" fill="currentColor" />
+                    </svg>
+                  </span>
+                  Servers are community-published via the
+                  <a
+                    href="https://registry.modelcontextprotocol.io"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    >official MCP Registry</a
+                  >
+                  and not vetted by Turnstone.<br />
+                  <span style="margin-left: 19px"
+                    >Review source repositories before installing.</span
+                  >
+                </div>
+                <div class="mcp-registry-search">
+                  <input
+                    id="mcp-registry-q"
+                    type="search"
+                    placeholder="Search MCP servers..."
+                    autocomplete="off"
+                    aria-label="Search registry"
+                    onkeydown="
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        searchMcpRegistry();
+                      }
+                    "
+                  />
+                  <select
+                    id="mcp-registry-filter"
+                    aria-label="Filter by type"
+                    onchange="_applyRegistryFilter()"
+                  >
+                    <option value="">All types</option>
+                    <option value="remote">Remote only</option>
+                    <option value="npm">npm only</option>
+                    <option value="pypi">PyPI only</option>
+                  </select>
+                  <button
+                    id="mcp-registry-search-btn"
+                    class="admin-action-btn"
+                    onclick="searchMcpRegistry()"
+                  >
+                    Search
+                  </button>
+                </div>
+                <div
+                  id="mcp-registry-results"
+                  role="list"
+                  aria-label="Registry servers"
+                >
+                  <div class="dashboard-empty">
+                    Search the official MCP Registry to discover and install
+                    servers
+                  </div>
+                </div>
+                <div id="mcp-registry-pagination" style="display: none">
+                  <button
+                    id="mcp-registry-more"
+                    class="admin-action-btn admin-action-btn-ghost"
+                    onclick="loadMoreRegistry()"
+                  >
+                    Load more
+                  </button>
+                  <span
+                    id="mcp-registry-count"
+                    class="mcp-registry-count-label"
+                  ></span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <!-- /admin-content -->
+
+          <!-- Schedule shelf (create + edit) — pane-scoped; the cron DSL is
+               compiled from the Runs builder, previewed by the server's
+               croniter via the NEXT RUNS read-out. Cron mode stays as the
+               raw escape hatch with the same read-out. -->
+          <dialog
+            class="hatch hatch--shelf"
+            id="schedule-shelf"
+            data-kind="create"
+            aria-labelledby="schedule-shelf-title"
+          >
+            <header class="sh-head">
+              <span class="sh-led" aria-hidden="true"></span>
+              <h2 class="sh-title" id="schedule-shelf-title">New schedule</h2>
+              <span class="sh-tag" aria-hidden="true" id="schedule-shelf-tag"
+                >SCH-NEW</span
+              >
+              <button class="sh-x" data-close aria-label="Close">✕</button>
+            </header>
+            <div class="sh-body">
+              <div
+                id="schedule-shelf-error"
+                class="sh-alert"
+                role="alert"
+                aria-live="assertive"
+                aria-atomic="true"
+              ></div>
+              <input id="sch-id" type="hidden" />
+              <label for="sch-name">Name</label>
+              <input
+                id="sch-name"
+                type="text"
+                maxlength="256"
+                placeholder="Daily health check"
+                autocomplete="off"
+              />
+              <label for="sch-desc"
+                >Description <span class="label-hint">optional</span></label
+              >
+              <input id="sch-desc" type="text" autocomplete="off" />
+
+              <div class="sh-section">When</div>
+              <!-- Runs builder: mounted by admin.js from
+                   #schedule-when-template (schedule_builder.js). -->
+              <div id="sch-when-mount"></div>
+
+              <div class="sh-section">Target</div>
+              <label for="sch-target">Target</label>
+              <select id="sch-target">
+                <option value="auto">Auto (best available)</option>
+                <option value="pool">Pool (any bridge)</option>
+                <option value="all">All nodes</option>
+                <option value="node">Specific node...</option>
+              </select>
+              <div id="sch-node-group" hidden>
+                <label for="sch-node">Node ID</label>
+                <input
+                  id="sch-node"
+                  type="text"
+                  placeholder="node-001"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+              </div>
+
+              <div class="sh-section">Execution</div>
+              <label for="sch-model"
+                >Model <span class="label-hint">optional</span></label
+              >
+              <select id="sch-model">
+                <option value="">Default model</option>
+              </select>
+              <label for="sch-template"
+                >Skill <span class="label-hint">optional</span></label
+              >
+              <select id="sch-template">
+                <option value="">No skill</option>
+              </select>
+              <label for="sch-persona"
+                >Persona <span class="label-hint">optional</span></label
+              >
+              <select id="sch-persona">
+                <option value="">Default persona</option>
+              </select>
+              <label for="sch-project"
+                >Project <span class="label-hint">optional</span></label
+              >
+              <select id="sch-project">
+                <option value="">No project</option>
+              </select>
+              <label for="sch-message">Initial message</label>
+              <textarea
+                id="sch-message"
+                rows="3"
+                maxlength="4096"
+                placeholder="What should the workstream do?"
+              ></textarea>
+              <div class="toggle-stack">
+                <label class="toggle-switch">
+                  <input id="sch-autoapprove" type="checkbox" />
+                  <span class="toggle-track" aria-hidden="true"></span>
+                  <span class="toggle-label">Auto-approve tool calls</span>
+                </label>
+                <label class="toggle-switch" id="sch-enabled-row" hidden>
+                  <input id="sch-enabled" type="checkbox" />
+                  <span class="toggle-track" aria-hidden="true"></span>
+                  <span class="toggle-label">Enabled</span>
+                </label>
+              </div>
+              <label
+                >Notify on completion
+                <span class="label-hint">optional</span></label
+              >
+              <div id="sch-notify-rows"></div>
+              <button
+                type="button"
+                class="admin-inline-add"
+                id="sch-notify-add"
+                aria-label="Add notification target"
+              >
+                + Add target
+              </button>
+            </div>
+            <footer class="sh-foot">
+              <div class="sh-foot-meta" id="sch-compiled-out"></div>
+              <button class="sh-btn" data-close>Cancel</button>
+              <button id="sch-submit" class="sh-btn sh-btn--primary">
+                Create
+              </button>
+            </footer>
+          </dialog>
+
+          <!-- Model shelf (create + edit) — pane-scoped. Capabilities are an
+               LED tile matrix over the known-model table (sparse-override
+               semantics: only explicit keys and user deltas from the resolved
+               baseline are persisted); the raw JSON survives as the advanced
+               escape hatch holding everything the tiles don't manage. -->
+          <dialog
+            class="hatch hatch--shelf hatch--lg"
+            id="model-shelf"
+            data-kind="create"
+            aria-labelledby="model-create-title"
+          >
+            <header class="sh-head">
+              <span class="sh-led" aria-hidden="true"></span>
+              <h2 class="sh-title" id="model-create-title">New model</h2>
+              <span class="sh-tag" aria-hidden="true" id="model-shelf-tag"
+                >MDL-NEW</span
+              >
+              <button class="sh-x" data-close aria-label="Close">✕</button>
+            </header>
+            <div class="sh-body">
+              <div
+                id="model-create-error"
+                class="sh-alert"
+                role="alert"
+                aria-live="assertive"
+                aria-atomic="true"
+              ></div>
+              <input type="hidden" id="model-edit-id" value="" />
+              <div class="field-pair">
+                <div>
+                  <label for="model-alias">Alias</label>
+                  <input
+                    type="text"
+                    id="model-alias"
+                    placeholder="e.g. gpt5-prod"
+                    maxlength="64"
+                    pattern="[a-zA-Z0-9._\-]+"
+                  />
+                </div>
+                <div>
+                  <label for="model-name"
+                    >Model ID
+                    <span class="label-hint">type to autocomplete</span></label
+                  >
+                  <input
+                    type="text"
+                    id="model-name"
+                    placeholder="e.g. gpt-5"
+                    list="model-name-suggestions"
+                  />
+                  <datalist id="model-name-suggestions"></datalist>
+                </div>
+              </div>
+              <div class="field-pair">
+                <div>
+                  <label for="model-provider">Provider</label>
+                  <select id="model-provider">
+                    <option value="openai">openai</option>
+                    <option value="anthropic">anthropic</option>
+                    <option value="google">google</option>
+                    <option value="openai-compatible">openai-compatible</option>
+                    <option value="anthropic-compatible">
+                      anthropic-compatible
+                    </option>
+                  </select>
+                </div>
+                <div>
+                  <label for="model-base-url"
+                    >Base URL
+                    <span class="label-hint" id="model-base-url-hint"
+                      >empty = provider default</span
+                    ></label
+                  >
+                  <input
+                    type="text"
+                    id="model-base-url"
+                    placeholder="https://api.openai.com/v1"
+                  />
+                </div>
+              </div>
+              <div class="field-pair">
+                <div>
+                  <label for="model-api-key"
+                    >API Key
+                    <span class="label-hint"
+                      >write-only, never displayed</span
+                    ></label
+                  >
+                  <input
+                    type="password"
+                    id="model-api-key"
+                    placeholder="sk-..."
+                    autocomplete="off"
+                  />
+                </div>
+                <div>
+                  <label for="model-ctx-window"
+                    >Context window
+                    <span class="label-hint">0 = auto-detect</span></label
+                  >
+                  <input
+                    type="number"
+                    id="model-ctx-window"
+                    value="0"
+                    min="0"
+                  />
+                </div>
+              </div>
+              <div class="field-pair">
+                <!-- Anthropic-protocol lanes only: an organization-level key in a
+                     multi-workspace organization needs the workspace it acts in.
+                     Hidden, the concurrency field auto-places into the first
+                     column, so every other provider keeps its layout. No
+                     maxlength: a truncated id is a valid-looking wrong one, so
+                     over-length is refused visibly on save instead. -->
+                <div id="model-workspace-row" hidden>
+                  <label for="model-anthropic-workspace-id"
+                    >Workspace ID
+                    <span class="label-hint"
+                      >empty unless this key is organization-wide</span
+                    ></label
+                  >
+                  <input
+                    type="text"
+                    id="model-anthropic-workspace-id"
+                    class="sh-mono"
+                    placeholder="wrkspc_01ABC…"
+                    autocomplete="off"
+                    autocapitalize="none"
+                    spellcheck="false"
+                  />
+                </div>
+                <div>
+                  <label for="model-max-concurrency"
+                    >Max concurrent generations
+                    <span class="label-hint">0 = unlimited</span></label
+                  >
+                  <input
+                    type="number"
+                    id="model-max-concurrency"
+                    value="0"
+                    min="0"
+                    max="2147483647"
+                    step="1"
+                    title="Per-process limit for model generations using this alias"
+                  />
+                </div>
+              </div>
+              <!-- Shown when a Workspace ID is filled in but the chosen provider
+                   never sends one: the save path drops it, so say so first. -->
+              <p class="sh-callout" id="model-workspace-drop-note" hidden>
+                This provider does not use a Workspace ID. Saving removes the
+                stored value.
+              </p>
+              <!-- Hidden outright on a deployment that cannot mint any dynamic
+                   credential and whose row is not already using one; same
+                   treatment the Roles sub-tab gets when its scope is missing. -->
+              <div id="model-auth-section">
+                <div class="sh-section">Backend auth</div>
+                <div class="field-pair">
+                  <div>
+                    <label for="model-auth-mode"
+                      >Who this model authenticates as
+                      <span class="label-hint" id="model-auth-mode-hint"></span
+                    ></label>
+                    <select id="model-auth-mode">
+                      <option value="static">
+                        The shared API key (static)
+                      </option>
+                      <option value="entra_obo">
+                        Each user, as themselves (entra_obo)
+                      </option>
+                      <option value="entra_app">
+                        This deployment (entra_app)
+                      </option>
+                      <option value="rfc8693_obo">
+                        Each user, via token exchange (rfc8693_obo)
+                      </option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="model-obo-audience"
+                      >Gateway audience
+                      <span
+                        class="label-hint"
+                        id="model-obo-audience-hint"
+                      ></span
+                    ></label>
+                    <!-- A datalist, not a <select>: registered audiences are
+                         suggestions, not the only permissible input. A closed
+                         list would block an operator holding a stale copy and
+                         strand a persisted value that has left the list. -->
+                    <input
+                      type="text"
+                      id="model-obo-audience"
+                      list="model-obo-audience-options"
+                      placeholder="api://your-application-id"
+                    />
+                    <datalist id="model-obo-audience-options"></datalist>
+                  </div>
+                </div>
+                <div class="field-pair">
+                  <div>
+                    <label for="model-obo-scopes"
+                      >Token-exchange scopes
+                      <span class="label-hint" id="model-obo-scopes-hint"></span
+                    ></label>
+                    <input
+                      type="text"
+                      id="model-obo-scopes"
+                      placeholder="space-separated scopes"
+                    />
+                  </div>
+                </div>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="model-enabled" checked />
+                <span class="toggle-track" aria-hidden="true"></span>
+                <span class="toggle-label">Active</span>
+              </label>
+
+              <div class="sh-section">Sampling defaults</div>
+              <div class="field-pair">
+                <div>
+                  <label for="model-temperature"
+                    >Temperature
+                    <span class="label-hint">empty = global</span></label
+                  >
+                  <input
+                    type="number"
+                    id="model-temperature"
+                    placeholder="Global default"
+                    step="0.1"
+                    min="0"
+                    max="2"
+                  />
+                </div>
+                <div>
+                  <label for="model-max-tokens"
+                    >Max tokens
+                    <span class="label-hint">empty = global</span></label
+                  >
+                  <input
+                    type="number"
+                    id="model-max-tokens"
+                    placeholder="Global default"
+                    min="1"
+                  />
+                </div>
+              </div>
+              <label for="model-reasoning-effort"
+                >Reasoning effort
+                <span class="label-hint">empty = global</span></label
+              >
+              <select id="model-reasoning-effort">
+                <option value="">Global default</option>
+                <option value="none">None</option>
+                <option value="minimal">Minimal</option>
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="xhigh">Extra High</option>
+                <option value="max">Max</option>
+              </select>
+
+              <div
+                id="model-response-controls"
+                role="group"
+                aria-labelledby="model-response-controls-title"
+                hidden
+              >
+                <div class="sh-section" id="model-response-controls-title">
+                  Response controls
+                </div>
+                <div class="field-pair">
+                  <div id="model-output-verbosity-field" hidden>
+                    <label for="model-output-verbosity"
+                      >Output verbosity
+                      <span class="label-hint"
+                        >answer length, independent of effort</span
+                      ></label
+                    >
+                    <select id="model-output-verbosity">
+                      <option value="">Provider default</option>
+                      <option value="low">Low — concise</option>
+                      <option value="medium">Medium — balanced</option>
+                      <option value="high">High — detailed</option>
+                    </select>
+                  </div>
+                  <div id="model-reasoning-mode-field" hidden>
+                    <label for="model-reasoning-mode"
+                      >Reasoning mode
+                      <span class="label-hint"
+                        >Pro applies more work before answering</span
+                      ></label
+                    >
+                    <select id="model-reasoning-mode">
+                      <option value="">Provider default</option>
+                      <option value="standard">Standard</option>
+                      <option value="pro">Pro</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div id="model-server-compat-section" hidden>
+                <div class="sh-section">Server compatibility</div>
+                <div class="field-pair" id="model-server-fields-row">
+                  <div>
+                    <label for="model-server-type"
+                      >Server type
+                      <span class="label-hint"
+                        >auto-detected or manual</span
+                      ></label
+                    >
+                    <select id="model-server-type">
+                      <option value="">Auto / Unknown</option>
+                      <option value="vllm">vLLM</option>
+                      <option value="llama.cpp">llama.cpp</option>
+                      <option value="openai-compatible">
+                        Other OpenAI-compatible
+                      </option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="model-api-surface"
+                      >API surface
+                      <span class="label-hint">chat vs responses</span></label
+                    >
+                    <select id="model-api-surface">
+                      <option value="">Inherit (Chat Completions)</option>
+                      <option value="chat">Chat Completions (pinned)</option>
+                      <option value="responses">Responses API</option>
+                    </select>
+                  </div>
+                </div>
+                <div id="model-thinking-mode-row">
+                  <label for="model-thinking-mode"
+                    >Thinking mode
+                    <span class="label-hint"
+                      >chat-template reasoning</span
+                    ></label
+                  >
+                  <select id="model-thinking-mode">
+                    <option value="">None</option>
+                    <option value="manual">Effort-knob controlled</option>
+                    <option value="adaptive">Always on</option>
+                  </select>
+                  <div id="model-thinking-param-row" hidden>
+                    <label for="model-thinking-param"
+                      >Template param name
+                      <span class="label-hint"
+                        >Granite/DeepSeek use "thinking"</span
+                      ></label
+                    >
+                    <input
+                      type="text"
+                      id="model-thinking-param"
+                      class="sh-mono"
+                      value="enable_thinking"
+                      placeholder="enable_thinking"
+                    />
+                  </div>
+                </div>
+                <div id="model-effort-param-row">
+                  <label for="model-effort-param"
+                    >Effort param
+                    <span class="label-hint"
+                      >chat-template key for graded effort — empty = template
+                      has none</span
+                    ></label
+                  >
+                  <input
+                    type="text"
+                    id="model-effort-param"
+                    class="sh-mono"
+                    placeholder="reasoning_effort / reasoning"
+                  />
+                </div>
+                <label for="model-extra-body"
+                  >Extra body params
+                  <span class="label-hint"
+                    >JSON, merged into every request</span
+                  ></label
+                >
+                <textarea
+                  id="model-extra-body"
+                  class="sh-mono"
+                  rows="2"
+                  placeholder='{"skip_special_tokens": false}'
+                ></textarea>
+              </div>
+
+              <div class="sh-section">Capabilities</div>
+              <div class="autofill" id="model-autofill" hidden>
+                Loaded from the built-in table for
+                <span class="mono" id="model-autofill-name"></span>
+                <span class="src">· override anything below</span>
+              </div>
+              <div class="capgrid" id="model-capgrid">
+                <label class="cap"
+                  ><input type="checkbox" data-cap="supports_tools" /><span
+                    class="cap-led"
+                  ></span
+                  ><span class="cap-name">Tools</span></label
+                >
+                <label class="cap"
+                  ><input type="checkbox" data-cap="supports_vision" /><span
+                    class="cap-led"
+                  ></span
+                  ><span class="cap-name">Vision</span></label
+                >
+                <label class="cap"
+                  ><input type="checkbox" data-cap="supports_pdf" /><span
+                    class="cap-led"
+                  ></span
+                  ><span class="cap-name">PDF documents</span></label
+                >
+                <label class="cap"
+                  ><input type="checkbox" data-cap="supports_web_search" /><span
+                    class="cap-led"
+                  ></span
+                  ><span class="cap-name">Server-side web search</span></label
+                >
+                <label class="cap"
+                  ><input
+                    type="checkbox"
+                    data-cap="supports_temperature"
+                  /><span class="cap-led"></span
+                  ><span class="cap-name">Temperature</span></label
+                >
+                <label class="cap"
+                  ><input type="checkbox" data-cap="supports_effort" /><span
+                    class="cap-led"
+                  ></span
+                  ><span class="cap-name">Reasoning-effort control</span></label
+                >
+                <label class="cap"
+                  ><input
+                    type="checkbox"
+                    data-cap="server_parses_reasoning"
+                  /><span class="cap-led"></span
+                  ><span class="cap-name">Server-side reasoning parser</span></label
+                >
+                <label class="cap"
+                  ><input type="checkbox" data-cap="supports_verbosity" /><span
+                    class="cap-led"
+                  ></span
+                  ><span class="cap-name">Output verbosity</span></label
+                >
+                <label class="cap"
+                  ><input type="checkbox" data-cap="supports_pro_mode" /><span
+                    class="cap-led"
+                  ></span
+                  ><span class="cap-name">Standard / Pro mode</span></label
+                >
+                <label class="cap"
+                  ><input
+                    type="checkbox"
+                    data-cap="supports_transcription"
+                  /><span class="cap-led"></span
+                  ><span class="cap-name">Transcription (STT)</span></label
+                >
+                <label class="cap"
+                  ><input
+                    type="checkbox"
+                    data-cap="supports_speech_synthesis"
+                  /><span class="cap-led"></span
+                  ><span class="cap-name">Speech (TTS)</span></label
+                >
+                <label class="cap"
+                  ><input
+                    type="checkbox"
+                    data-cap="supports_audio_input"
+                  /><span class="cap-led"></span
+                  ><span class="cap-name">Audio input</span></label
+                >
+                <label class="cap"
+                  ><input type="checkbox" data-cap="supports_rerank" /><span
+                    class="cap-led"
+                  ></span
+                  ><span class="cap-name">Reranker</span></label
+                >
+              </div>
+              <details class="rawhatch">
+                <summary>Advanced capabilities JSON</summary>
+                <div class="rawhatch-body">
+                  <textarea
+                    id="model-capabilities"
+                    rows="3"
+                    placeholder='{"max_output_tokens": 32000, "reasoning_effort_values": ["low", "high"], "default_reasoning_effort": "low"}'
+                  ></textarea>
+                </div>
+              </details>
+
+              <div class="toggle-stack">
+                <label
+                  class="toggle-switch"
+                  title="Surface stored reasoning text on /history responses (UI bubble on page reload). Storage of reasoning bytes is unaffected by this flag — they ride in provider_data regardless."
+                >
+                  <input
+                    type="checkbox"
+                    id="model-surface-persisted-reasoning"
+                    checked
+                  />
+                  <span class="toggle-track" aria-hidden="true"></span>
+                  <span class="toggle-label">Surface persisted reasoning</span>
+                </label>
+                <label
+                  class="toggle-switch"
+                  title="Replay stored reasoning blocks back to the model on subsequent provider calls. Capability-dependent; off by default for cost/spec compliance."
+                >
+                  <input type="checkbox" id="model-replay-reasoning" />
+                  <span class="toggle-track" aria-hidden="true"></span>
+                  <span class="toggle-label">Replay reasoning to model</span>
+                </label>
+              </div>
+              <div
+                id="model-detect-result"
+                role="status"
+                aria-live="polite"
+                hidden
+              ></div>
+            </div>
+            <footer class="sh-foot">
+              <div class="sh-foot-meta">
+                <span id="model-calibration-chip" class="scope-badge"></span>
+              </div>
+              <button
+                type="button"
+                id="model-detect-btn"
+                class="sh-btn sh-btn--quiet"
+                title="Probe endpoint to verify connectivity and discover models"
+              >
+                Detect
+              </button>
+              <button
+                type="button"
+                id="model-recalibrate-btn"
+                class="sh-btn sh-btn--quiet"
+                hidden
+                title="Re-probe this reranker's /rerank endpoint and update its calibrated floor"
+              >
+                Re-calibrate
+              </button>
+              <button class="sh-btn" data-close>Cancel</button>
+              <button id="model-create-submit" class="sh-btn sh-btn--primary">
+                Create
+              </button>
+            </footer>
+          </dialog>
+
+          <!-- Tool-policy shelf (create + edit) — pane-scoped. The priority
+               field is annotated with its evaluation neighbors (computed from
+               the already-loaded policy list; policies run highest-first). -->
+          <dialog
+            class="hatch hatch--shelf"
+            id="policy-shelf"
+            data-kind="create"
+            aria-labelledby="policy-shelf-title"
+          >
+            <header class="sh-head">
+              <span class="sh-led" aria-hidden="true"></span>
+              <h2 class="sh-title" id="policy-shelf-title">New tool policy</h2>
+              <span class="sh-tag" aria-hidden="true" id="policy-shelf-tag"
+                >POL-NEW</span
+              >
+              <button class="sh-x" data-close aria-label="Close">✕</button>
+            </header>
+            <div class="sh-body">
+              <div
+                id="policy-shelf-error"
+                class="sh-alert"
+                role="alert"
+                aria-live="assertive"
+                aria-atomic="true"
+              ></div>
+              <input id="pol-id" type="hidden" />
+              <label for="pol-name">Name</label>
+              <input
+                id="pol-name"
+                type="text"
+                placeholder="e.g. Block shell access"
+                autocomplete="off"
+              />
+              <label for="pol-pattern"
+                >Tool pattern
+                <span class="label-hint"
+                  >glob: bash*, file_write, *</span
+                ></label
+              >
+              <input
+                id="pol-pattern"
+                type="text"
+                class="sh-mono"
+                placeholder="bash*"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <div class="field-pair">
+                <div>
+                  <label for="pol-action">Action</label>
+                  <select id="pol-action">
+                    <option value="ask">Ask (require approval)</option>
+                    <option value="allow">Allow (auto-approve)</option>
+                    <option value="deny">Deny (block)</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="pol-priority"
+                    >Priority
+                    <span class="label-hint"
+                      >higher = evaluated first</span
+                    ></label
+                  >
+                  <input
+                    id="pol-priority"
+                    type="number"
+                    value="0"
+                    min="0"
+                    max="9999"
+                  />
+                </div>
+              </div>
+              <div
+                class="match-strip"
+                id="pol-neighbors"
+                role="status"
+                aria-live="polite"
+              ></div>
+              <label class="toggle-switch" id="pol-enabled-row" hidden>
+                <input id="pol-enabled" type="checkbox" checked />
+                <span class="toggle-track" aria-hidden="true"></span>
+                <span class="toggle-label">Enabled</span>
+              </label>
+            </div>
+            <footer class="sh-foot">
+              <div class="sh-foot-meta"></div>
+              <button class="sh-btn" data-close>Cancel</button>
+              <button id="pol-submit" class="sh-btn sh-btn--primary">
+                Create
+              </button>
+            </footer>
+          </dialog>
+
+          <!-- Create-user shelf — pane-scoped. -->
+          <dialog
+            class="hatch hatch--shelf"
+            id="user-shelf"
+            data-kind="create"
+            aria-labelledby="user-shelf-title"
+          >
+            <header class="sh-head">
+              <span class="sh-led" aria-hidden="true"></span>
+              <h2 class="sh-title" id="user-shelf-title">New user</h2>
+              <span class="sh-tag" aria-hidden="true">USR-NEW</span>
+              <button class="sh-x" data-close aria-label="Close">✕</button>
+            </header>
+            <div class="sh-body">
+              <div
+                id="user-shelf-error"
+                class="sh-alert"
+                role="alert"
+                aria-live="assertive"
+                aria-atomic="true"
+              ></div>
+              <label for="cu-username">Username</label>
+              <input
+                id="cu-username"
+                type="text"
+                placeholder="login username"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <label for="cu-displayname">Display name</label>
+              <input
+                id="cu-displayname"
+                type="text"
+                placeholder="Full name"
+                autocomplete="off"
+              />
+              <label for="cu-password">Password</label>
+              <input
+                id="cu-password"
+                type="password"
+                placeholder="Minimum 8 characters"
+                autocomplete="new-password"
+              />
+              <label for="cu-confirm">Confirm password</label>
+              <input
+                id="cu-confirm"
+                type="password"
+                placeholder="Confirm password"
+                autocomplete="new-password"
+              />
+            </div>
+            <footer class="sh-foot">
+              <div class="sh-foot-meta"></div>
+              <button class="sh-btn" data-close>Cancel</button>
+              <button id="cu-submit" class="sh-btn sh-btn--primary">
+                Create
+              </button>
+            </footer>
+          </dialog>
+
+          <!-- Create-token shelf — pane-scoped. The issued secret hands off to
+               the token-created dialog (document tier). -->
+          <dialog
+            class="hatch hatch--shelf"
+            id="token-shelf"
+            data-kind="create"
+            aria-labelledby="token-shelf-title"
+          >
+            <header class="sh-head">
+              <span class="sh-led" aria-hidden="true"></span>
+              <h2 class="sh-title" id="token-shelf-title">New API token</h2>
+              <span class="sh-tag" aria-hidden="true">TOK-NEW</span>
+              <button class="sh-x" data-close aria-label="Close">✕</button>
+            </header>
+            <div class="sh-body">
+              <div
+                id="token-shelf-error"
+                class="sh-alert"
+                role="alert"
+                aria-live="assertive"
+                aria-atomic="true"
+              ></div>
+              <label for="ct-name"
+                >Token name <span class="label-hint">optional</span></label
+              >
+              <input
+                id="ct-name"
+                type="text"
+                placeholder="e.g. CI pipeline, bridge-prod"
+                autocomplete="off"
+              />
+              <label for="ct-scopes">Scopes</label>
+              <select id="ct-scopes">
+                <option value="read,write,approve">
+                  Full access (read, write, approve)
+                </option>
+                <option value="read,write">Read + write</option>
+                <option value="read">Read only</option>
+              </select>
+              <label for="ct-expires"
+                >Expiry <span class="label-hint">optional</span></label
+              >
+              <select id="ct-expires">
+                <option value="">Never</option>
+                <option value="30">30 days</option>
+                <option value="90">90 days</option>
+                <option value="365">1 year</option>
+              </select>
+            </div>
+            <footer class="sh-foot">
+              <div class="sh-foot-meta"></div>
+              <button class="sh-btn" data-close>Cancel</button>
+              <button id="ct-submit" class="sh-btn sh-btn--primary">
+                Create
+              </button>
+            </footer>
+          </dialog>
+
+          <!-- Link-channel shelf — pane-scoped. -->
+          <dialog
+            class="hatch hatch--shelf"
+            id="channel-shelf"
+            data-kind="create"
+            aria-labelledby="channel-shelf-title"
+          >
+            <header class="sh-head">
+              <span class="sh-led" aria-hidden="true"></span>
+              <h2 class="sh-title" id="channel-shelf-title">
+                Link channel account
+              </h2>
+              <span class="sh-tag" aria-hidden="true">CHN-LINK</span>
+              <button class="sh-x" data-close aria-label="Close">✕</button>
+            </header>
+            <div class="sh-body">
+              <div
+                id="channel-shelf-error"
+                class="sh-alert"
+                role="alert"
+                aria-live="assertive"
+                aria-atomic="true"
+              ></div>
+              <label for="cc-type">Channel type</label>
+              <select id="cc-type">
+                <option value="discord">Discord</option>
+                <option value="slack">Slack</option>
+              </select>
+              <label for="cc-uid"
+                >External user ID
+                <span class="label-hint"
+                  >the user's ID on the platform</span
+                ></label
+              >
+              <input
+                id="cc-uid"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </div>
+            <footer class="sh-foot">
+              <div class="sh-foot-meta"></div>
+              <button class="sh-btn" data-close>Cancel</button>
+              <button id="cc-submit" class="sh-btn sh-btn--primary">
+                Link
+              </button>
+            </footer>
+          </dialog>
+
+          <!-- Schedule-runs shelf — pane-scoped, read-only run history. -->
+          <dialog
+            class="hatch hatch--shelf hatch--lg"
+            id="schedule-runs-shelf"
+            data-kind="inspect"
+            aria-labelledby="schedule-runs-shelf-title"
+          >
+            <header class="sh-head">
+              <span class="sh-led" aria-hidden="true"></span>
+              <h2 class="sh-title" id="schedule-runs-shelf-title">
+                Run history
+              </h2>
+              <span class="sh-tag" aria-hidden="true">SCH-RUNS</span>
+              <button class="sh-x" data-close aria-label="Close">✕</button>
+            </header>
+            <div class="sh-body">
+              <div id="schedule-runs-table"></div>
+            </div>
+            <footer class="sh-foot">
+              <div class="sh-foot-meta"></div>
+              <button class="sh-btn" data-close>Close</button>
+            </footer>
+          </dialog>
+
+          <!-- MCP server shelf (create + edit) — pane-scoped. Transport-
+               conditional field groups toggle on the hidden attribute; the
+               multitenant-auth fieldset carries over as-is. -->
+          <dialog
+            class="hatch hatch--shelf hatch--lg"
+            id="mcp-shelf"
+            data-kind="create"
+            aria-labelledby="mcp-shelf-title"
+          >
+            <header class="sh-head">
+              <span class="sh-led" aria-hidden="true"></span>
+              <h2 class="sh-title" id="mcp-shelf-title">New MCP server</h2>
+              <span class="sh-tag" aria-hidden="true" id="mcp-shelf-tag"
+                >MCP-NEW</span
+              >
+              <button class="sh-x" data-close aria-label="Close">✕</button>
+            </header>
+            <div class="sh-body">
+              <div
+                id="mcp-create-error"
+                class="sh-alert"
+                role="alert"
+                aria-live="assertive"
+                aria-atomic="true"
+              ></div>
+              <input type="hidden" id="mcp-edit-id" value="" />
+              <label for="mcp-name">Server name</label>
+              <input
+                type="text"
+                id="mcp-name"
+                class="sh-mono"
+                placeholder="e.g. filesystem"
+                maxlength="64"
+                pattern="[a-zA-Z0-9._\-]+"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <label for="mcp-transport">Transport</label>
+              <select id="mcp-transport">
+                <option value="stdio">stdio</option>
+                <option value="streamable-http">streamable-http</option>
+              </select>
+              <div id="mcp-stdio-fields">
+                <label for="mcp-command">Command</label>
+                <input
+                  type="text"
+                  id="mcp-command"
+                  class="sh-mono"
+                  placeholder="e.g. npx"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <label for="mcp-args"
+                  >Arguments <span class="label-hint">one per line</span></label
+                >
+                <textarea
+                  id="mcp-args"
+                  class="sh-mono"
+                  rows="3"
+                  placeholder="-y&#10;@modelcontextprotocol/server-filesystem&#10;/tmp"
+                ></textarea>
+                <label for="mcp-env"
+                  >Environment variables
+                  <span class="label-hint">KEY=VALUE, one per line</span></label
+                >
+                <textarea
+                  id="mcp-env"
+                  class="sh-mono"
+                  rows="2"
+                  placeholder="API_KEY=..."
+                ></textarea>
+              </div>
+              <div id="mcp-http-fields" hidden>
+                <label for="mcp-url">URL</label>
+                <input
+                  type="text"
+                  id="mcp-url"
+                  class="sh-mono"
+                  placeholder="https://..."
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <label for="mcp-headers"
+                  >Headers
+                  <span class="label-hint"
+                    >KEY: VALUE, one per line</span
+                  ></label
+                >
+                <textarea
+                  id="mcp-headers"
+                  class="sh-mono"
+                  rows="2"
+                  placeholder="Authorization: Bearer ..."
+                ></textarea>
+              </div>
+              <div class="sh-section">Multitenant authorization</div>
+              <div
+                class="segmented-control"
+                role="radiogroup"
+                aria-label="Multitenant Authorization"
+              >
+                <label class="segmented-option">
+                  <input
+                    type="radio"
+                    name="mcp-auth-type"
+                    id="mcp-auth-none"
+                    value="none"
+                  />
+                  <span class="segmented-indicator" aria-hidden="true"></span>
+                  <span class="segmented-text">No authorization</span>
+                </label>
+                <label class="segmented-option">
+                  <input
+                    type="radio"
+                    name="mcp-auth-type"
+                    id="mcp-auth-static"
+                    value="static"
+                    checked
+                  />
+                  <span class="segmented-indicator" aria-hidden="true"></span>
+                  <span class="segmented-text"
+                    >Static headers
+                    <span class="segmented-hint"
+                      >single shared identity</span
+                    ></span
+                  >
+                </label>
+                <label class="segmented-option">
+                  <input
+                    type="radio"
+                    name="mcp-auth-type"
+                    id="mcp-auth-oauth"
+                    value="oauth_user"
+                  />
+                  <span class="segmented-indicator" aria-hidden="true"></span>
+                  <span class="segmented-text"
+                    >Per-user OAuth 2.1
+                    <span class="segmented-hint">recommended</span></span
+                  >
+                </label>
+                <label class="segmented-option">
+                  <input
+                    type="radio"
+                    name="mcp-auth-type"
+                    id="mcp-auth-obo"
+                    value="oauth_obo"
+                  />
+                  <span class="segmented-indicator" aria-hidden="true"></span>
+                  <span class="segmented-text"
+                    >Sign-in passthrough
+                    <span class="segmented-hint"
+                      >uses your org login — no separate connect</span
+                    ></span
+                  >
+                </label>
+              </div>
+              <p class="label-hint hint-block">
+                <a
+                  href="https://github.com/turnstonelabs/turnstone/blob/main/docs/mcp-oauth.md"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >Authentication choices and setup guide</a
+                >
+              </p>
+              <div id="mcp-oauth-fields" hidden>
+                <p id="mcp-obo-note" class="label-hint hint-block" hidden>
+                  Each user's org sign-in mints an access token for this server
+                  on demand — no per-user connect step. Requires the audience
+                  below and matching delegated permissions in your identity
+                  provider.
+                </p>
+                <div id="mcp-oauth-user-only">
+                  <label for="mcp-oauth-as-url"
+                    >Authorization server URL
+                    <span class="label-hint"
+                      >optional — override discovery when the MCP server URL is
+                      not the OAuth issuer</span
+                    ></label
+                  >
+                  <input
+                    type="text"
+                    id="mcp-oauth-as-url"
+                    class="sh-mono"
+                    placeholder="https://auth.example.com"
+                  />
+                  <label for="mcp-oauth-registration"
+                    >Client registration</label
+                  >
+                  <select id="mcp-oauth-registration">
+                    <option value="preregistered">preregistered</option>
+                    <option value="dcr">
+                      dcr (Dynamic Client Registration)
+                    </option>
+                  </select>
+                  <label for="mcp-oauth-client-id">Client ID</label>
+                  <input
+                    type="text"
+                    id="mcp-oauth-client-id"
+                    class="sh-mono"
+                    placeholder="(operator-issued client_id)"
+                  />
+                  <label for="mcp-oauth-client-secret"
+                    >Client secret
+                    <span class="label-hint"
+                      >write-only, never displayed</span
+                    ></label
+                  >
+                  <input
+                    type="password"
+                    id="mcp-oauth-client-secret"
+                    placeholder="***"
+                    autocomplete="off"
+                  />
+                </div>
+                <label for="mcp-oauth-scopes"
+                  >Scopes
+                  <span class="label-hint" id="mcp-oauth-scopes-hint"
+                    >space-separated</span
+                  ></label
+                >
+                <input
+                  type="text"
+                  id="mcp-oauth-scopes"
+                  class="sh-mono"
+                  placeholder="openid profile"
+                />
+                <label for="mcp-oauth-audience"
+                  >Audience
+                  <span class="label-hint" id="mcp-oauth-audience-hint"
+                    >auto-populated from URL</span
+                  ></label
+                >
+                <input
+                  type="text"
+                  id="mcp-oauth-audience"
+                  class="sh-mono"
+                  placeholder="https://mcp.example.com"
+                />
+              </div>
+              <div class="toggle-stack">
+                <label class="toggle-switch">
+                  <input type="checkbox" id="mcp-auto-approve" />
+                  <span class="toggle-track" aria-hidden="true"></span>
+                  <span class="toggle-label">Auto-approve tools</span>
+                </label>
+                <label class="toggle-switch">
+                  <input type="checkbox" id="mcp-enabled" checked />
+                  <span class="toggle-track" aria-hidden="true"></span>
+                  <span class="toggle-label">Enabled</span>
+                </label>
+                <label
+                  class="toggle-switch"
+                  id="mcp-tls-skip-verify-row"
+                  hidden
+                >
+                  <input
+                    type="checkbox"
+                    id="mcp-tls-skip-verify"
+                    aria-describedby="mcp-tls-skip-verify-hint"
+                  />
+                  <span class="toggle-track" aria-hidden="true"></span>
+                  <span class="toggle-label"
+                    >Skip certificate verification</span
+                  >
+                </label>
+                <p
+                  id="mcp-tls-skip-verify-hint"
+                  class="label-hint hint-block"
+                  hidden
+                >
+                  Accepts any certificate at this URL, checking neither who
+                  issued it nor the name on it. The connection stays encrypted,
+                  but anyone who can intercept it can pose as this server: read
+                  or change what is sent, credentials included, and hand the
+                  model tool results of their own. Prefer adding the server's
+                  certificate authority to the trust store. Use this only for a
+                  server on a network you control when that isn't possible, such
+                  as a device that makes its own self-signed certificate.
+                </p>
+              </div>
+              <div
+                id="mcp-test-result"
+                role="status"
+                aria-live="polite"
+                hidden
+              ></div>
+            </div>
+            <footer class="sh-foot">
+              <div class="sh-foot-meta"></div>
+              <button
+                type="button"
+                id="mcp-test-btn"
+                class="sh-btn sh-btn--quiet"
+                title="Connect once with these values and list the server's tools, without saving"
+                hidden
+              >
+                Test connection
+              </button>
+              <button class="sh-btn" data-close>Cancel</button>
+              <button id="mcp-create-submit" class="sh-btn sh-btn--primary">
+                Create
+              </button>
+            </footer>
+          </dialog>
+
+          <!-- MCP import shelf — pane-scoped JSON paste. -->
+          <dialog
+            class="hatch hatch--shelf"
+            id="mcp-import-shelf"
+            data-kind="create"
+            aria-labelledby="mcp-import-shelf-title"
+          >
+            <header class="sh-head">
+              <span class="sh-led" aria-hidden="true"></span>
+              <h2 class="sh-title" id="mcp-import-shelf-title">
+                Import MCP config
+              </h2>
+              <span class="sh-tag" aria-hidden="true">MCP-IMPORT</span>
+              <button class="sh-x" data-close aria-label="Close">✕</button>
+            </header>
+            <div class="sh-body">
+              <div
+                id="mcp-import-error"
+                class="sh-alert"
+                role="alert"
+                aria-live="assertive"
+                aria-atomic="true"
+              ></div>
+              <label for="mcp-import-json">Paste JSON</label>
+              <textarea
+                id="mcp-import-json"
+                class="sh-mono"
+                rows="10"
+                placeholder='{"mcpServers":{"filesystem":{"command":"npx","args":["-y","@modelcontextprotocol/server-filesystem","/tmp"]}}}'
+              ></textarea>
+              <p class="sh-prose" style="margin-top: 10px">
+                Paste a JSON object with a <code>mcpServers</code> key (Claude
+                Desktop / VS Code / Cursor format). Existing servers with the
+                same name will be skipped.
+              </p>
+            </div>
+            <footer class="sh-foot">
+              <div class="sh-foot-meta"></div>
+              <button class="sh-btn" data-close>Cancel</button>
+              <button id="mcp-import-submit" class="sh-btn sh-btn--primary">
+                Import
+              </button>
+            </footer>
+          </dialog>
+
+          <!-- MCP detail shelf — pane-scoped, read-only server info. -->
+          <dialog
+            class="hatch hatch--shelf hatch--lg"
+            id="mcp-detail-shelf"
+            data-kind="inspect"
+            aria-labelledby="mcp-detail-title"
+          >
+            <header class="sh-head">
+              <span class="sh-led" aria-hidden="true"></span>
+              <h2 class="sh-title" id="mcp-detail-title">MCP server detail</h2>
+              <span class="sh-tag" aria-hidden="true">MCP-INFO</span>
+              <button class="sh-x" data-close aria-label="Close">✕</button>
+            </header>
+            <div class="sh-body">
+              <div id="mcp-detail-content"></div>
+            </div>
+            <footer class="sh-foot">
+              <div class="sh-foot-meta"></div>
+              <button class="sh-btn" data-close>Close</button>
+            </footer>
+          </dialog>
+
+          <!-- Role shelf (create + edit) — pane-scoped. The slug-name row is
+               create-only; on edit the display name carries over (disabled for
+               builtin rows) and the permission grid renders with baseline
+               marks so submit can diff against the built-in defaults. -->
+          <dialog
+            class="hatch hatch--shelf"
+            id="role-shelf"
+            data-kind="create"
+            aria-labelledby="role-shelf-title"
+          >
+            <header class="sh-head">
+              <span class="sh-led" aria-hidden="true"></span>
+              <h2 class="sh-title" id="role-shelf-title">New role</h2>
+              <span class="sh-tag" aria-hidden="true" id="role-shelf-tag"
+                >ROL-NEW</span
+              >
+              <button class="sh-x" data-close aria-label="Close">✕</button>
+            </header>
+            <div class="sh-body">
+              <div
+                id="role-shelf-error"
+                class="sh-alert"
+                role="alert"
+                aria-live="assertive"
+                aria-atomic="true"
+              ></div>
+              <input id="role-id" type="hidden" />
+              <div id="role-name-row">
+                <label for="role-name">Name</label>
+                <input
+                  id="role-name"
+                  type="text"
+                  class="sh-mono"
+                  placeholder="e.g. security-reviewer"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+              </div>
+              <label for="role-displayname">Display name</label>
+              <input
+                id="role-displayname"
+                type="text"
+                placeholder="Security Reviewer"
+                autocomplete="off"
+              />
+              <fieldset class="perm-fieldset">
+                <legend>Permissions</legend>
+                <div
+                  id="role-perms-container"
+                  role="group"
+                  aria-label="Permissions"
+                ></div>
+              </fieldset>
+            </div>
+            <footer class="sh-foot">
+              <div class="sh-foot-meta"></div>
+              <button class="sh-btn" data-close>Cancel</button>
+              <button id="role-submit" class="sh-btn sh-btn--primary">
+                Create
+              </button>
+            </footer>
+          </dialog>
+
+          <!-- User-roles shelf — pane-scoped. The role toggle list is filled
+               from the live roles + the user's current assignments. -->
+          <dialog
+            class="hatch hatch--shelf"
+            id="user-roles-shelf"
+            data-kind="edit"
+            aria-labelledby="user-roles-shelf-title"
+          >
+            <header class="sh-head">
+              <span class="sh-led" aria-hidden="true"></span>
+              <h2 class="sh-title" id="user-roles-shelf-title">Assign roles</h2>
+              <span class="sh-tag" aria-hidden="true">USR-ROLES</span>
+              <button class="sh-x" data-close aria-label="Close">✕</button>
+            </header>
+            <div class="sh-body">
+              <div
+                id="user-roles-shelf-error"
+                class="sh-alert"
+                role="alert"
+                aria-live="assertive"
+                aria-atomic="true"
+              ></div>
+              <input id="ur-user-id" type="hidden" />
+              <div id="ur-roles-container"></div>
+            </div>
+            <footer class="sh-foot">
+              <div class="sh-foot-meta"></div>
+              <button class="sh-btn" data-close>Cancel</button>
+              <button id="ur-submit" class="sh-btn sh-btn--primary">
+                Save
+              </button>
+            </footer>
+          </dialog>
+
+          <!-- Project create/edit shelf — pane-scoped. The hidden project-id
+               distinguishes create (empty) from edit (set); visibility "public"
+               is the "* all users" read lever. -->
+          <dialog
+            class="hatch hatch--shelf"
+            id="project-shelf"
+            data-kind="create"
+            aria-labelledby="project-shelf-title"
+          >
+            <header class="sh-head">
+              <span class="sh-led" aria-hidden="true"></span>
+              <h2 class="sh-title" id="project-shelf-title">New project</h2>
+              <span class="sh-tag" aria-hidden="true">PRJ-NEW</span>
+              <button class="sh-x" data-close aria-label="Close">✕</button>
+            </header>
+            <div class="sh-body">
+              <div
+                id="project-shelf-error"
+                class="sh-alert"
+                role="alert"
+                aria-live="assertive"
+                aria-atomic="true"
+              ></div>
+              <input id="cp-project-id" type="hidden" />
+              <label for="cp-name">Name</label>
+              <input
+                id="cp-name"
+                type="text"
+                placeholder="Project name"
+                autocomplete="off"
+              />
+              <label for="cp-visibility">Visibility</label>
+              <select id="cp-visibility">
+                <option value="private">Private — members only</option>
+                <option value="public">
+                  Public — any user with project access
+                </option>
+              </select>
+            </div>
+            <footer class="sh-foot">
+              <div class="sh-foot-meta"></div>
+              <button class="sh-btn" data-close>Cancel</button>
+              <button id="cp-submit" class="sh-btn sh-btn--primary">
+                Create
+              </button>
+            </footer>
+          </dialog>
+
+          <!-- Persona create/edit shelf — pane-scoped. The hidden persona-id
+               distinguishes create (empty) from edit (set).  The form is the
+               four levers: base prompt, tool visibility set, MCP + memory
+               toggles — plus kinds and the default marker.  Edits never touch
+               existing workstreams (they run on their creation-time stamp). -->
+          <dialog
+            class="hatch hatch--shelf"
+            id="persona-shelf"
+            data-kind="create"
+            aria-labelledby="persona-shelf-title"
+          >
+            <header class="sh-head">
+              <span class="sh-led" aria-hidden="true"></span>
+              <h2 class="sh-title" id="persona-shelf-title">New persona</h2>
+              <span class="sh-tag" aria-hidden="true">PRS-NEW</span>
+              <button class="sh-x" data-close aria-label="Close">✕</button>
+            </header>
+            <div class="sh-body">
+              <div
+                id="persona-shelf-error"
+                class="sh-alert"
+                role="alert"
+                aria-live="assertive"
+                aria-atomic="true"
+              ></div>
+              <input id="pr-persona-id" type="hidden" />
+              <label for="pr-name"
+                >Name
+                <span class="label-hint"
+                  >how agents and the CLI launch it — persona=&lt;name&gt; on
+                  task_agent / spawn_workstream / spawn_batch, --persona
+                  &lt;name&gt; on the CLI. Case doesn't matter; the display name
+                  below is only a label in lists</span
+                ></label
+              >
+              <input
+                id="pr-name"
+                type="text"
+                placeholder="lowercase slug (a-z, 0-9, -, _)"
+                autocomplete="off"
+              />
+              <label for="pr-display-name">Display name</label>
+              <input id="pr-display-name" type="text" autocomplete="off" />
+              <label for="pr-description">Description</label>
+              <input
+                id="pr-description"
+                type="text"
+                placeholder="What this persona is for"
+                autocomplete="off"
+              />
+              <label for="pr-kinds">Applies to</label>
+              <select id="pr-kinds">
+                <option value="interactive">Interactive</option>
+                <option value="coordinator">Coordinator</option>
+              </select>
+              <label for="pr-base-prompt">Base prompt</label>
+              <textarea
+                id="pr-base-prompt"
+                class="sh-mono"
+                rows="8"
+                placeholder="The persona's base system prompt"
+              ></textarea>
+              <label for="pr-tools-mode">Tool visibility</label>
+              <select id="pr-tools-mode">
+                <option value="all">All tools (unrestricted)</option>
+                <option value="none">No tools</option>
+                <option value="list">Only the tools listed below</option>
+              </select>
+              <div id="pr-tools-picker" hidden>
+                <div
+                  id="pr-tools-checklist"
+                  role="group"
+                  aria-label="Visible tools"
+                ></div>
+                <label for="pr-tools-extra"
+                  >Extra tool names
+                  <span class="label-hint"
+                    >comma-separated, e.g. MCP tools; include tool_search to
+                    keep the set expandable</span
+                  ></label
+                >
+                <input id="pr-tools-extra" type="text" autocomplete="off" />
+              </div>
+              <div class="toggle-stack">
+                <label class="toggle-switch">
+                  <input id="pr-mcp" type="checkbox" checked />
+                  <span class="toggle-track" aria-hidden="true"></span>
+                  <span class="toggle-label"
+                    >MCP enabled (workstream-wide, including task agents)</span
+                  >
+                </label>
+                <label class="toggle-switch">
+                  <input id="pr-memory" type="checkbox" checked />
+                  <span class="toggle-track" aria-hidden="true"></span>
+                  <span class="toggle-label"
+                    >Memory enabled (metadata index and pointers, nudges,
+                    memory tool)</span
+                  >
+                </label>
+              </div>
+            </div>
+            <footer class="sh-foot">
+              <div class="sh-foot-meta"></div>
+              <button class="sh-btn" data-close>Cancel</button>
+              <button id="pr-submit" class="sh-btn sh-btn--primary">
+                Create
+              </button>
+            </footer>
+          </dialog>
+
+          <!-- Project members shelf — pane-scoped. Whitelist users for
+               read+write; the public read lever lives in the edit shelf. -->
+          <dialog
+            class="hatch hatch--shelf"
+            id="project-members-shelf"
+            data-kind="edit"
+            aria-labelledby="project-members-shelf-title"
+          >
+            <header class="sh-head">
+              <span class="sh-led" aria-hidden="true"></span>
+              <h2 class="sh-title" id="project-members-shelf-title">
+                Project members
+              </h2>
+              <span class="sh-tag" aria-hidden="true">PRJ-MEM</span>
+              <button class="sh-x" data-close aria-label="Close">✕</button>
+            </header>
+            <div class="sh-body">
+              <div
+                id="project-members-shelf-error"
+                class="sh-alert"
+                role="alert"
+                aria-live="assertive"
+                aria-atomic="true"
+              ></div>
+              <input id="pm-project-id" type="hidden" />
+              <label for="pm-add-user">Add member</label>
+              <div class="pm-add-row">
+                <select id="pm-add-user">
+                  <option value="">Select a user…</option>
+                </select>
+                <button
+                  id="pm-add-btn"
+                  class="sh-btn sh-btn--primary"
+                  type="button"
+                >
+                  Add
+                </button>
+              </div>
+              <div
+                id="pm-members-container"
+                role="list"
+                aria-label="Members"
+                aria-live="polite"
+              ></div>
+            </div>
+            <footer class="sh-foot">
+              <div class="sh-foot-meta"></div>
+              <button class="sh-btn" data-close>Done</button>
+            </footer>
+          </dialog>
+
+          <!-- GitHub import shelf — pane-scoped. Single URL field. -->
+          <dialog
+            class="hatch hatch--shelf"
+            id="github-import-shelf"
+            data-kind="create"
+            aria-labelledby="github-import-shelf-title"
+          >
+            <header class="sh-head">
+              <span class="sh-led" aria-hidden="true"></span>
+              <h2 class="sh-title" id="github-import-shelf-title">
+                Import from GitHub
+              </h2>
+              <span class="sh-tag" aria-hidden="true">SKL-IMPORT</span>
+              <button class="sh-x" data-close aria-label="Close">✕</button>
+            </header>
+            <div class="sh-body">
+              <div
+                id="github-import-shelf-error"
+                class="sh-alert"
+                role="alert"
+                aria-live="assertive"
+                aria-atomic="true"
+              ></div>
+              <label for="gi-url"
+                >GitHub URL
+                <span class="label-hint"
+                  >a repository or SKILL.md link</span
+                ></label
+              >
+              <input
+                id="gi-url"
+                type="url"
+                class="sh-mono"
+                placeholder="https://github.com/owner/repo"
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </div>
+            <footer class="sh-foot">
+              <div class="sh-foot-meta"></div>
+              <button class="sh-btn" data-close>Cancel</button>
+              <button id="gi-submit" class="sh-btn sh-btn--primary">
+                Install
+              </button>
+            </footer>
+          </dialog>
+
+          <!-- Prompt-policy shelf (create + edit) — pane-scoped. A hidden
+               ppolicy-id decides POST vs PUT; the Enabled toggle is edit-only. -->
+          <dialog
+            class="hatch hatch--shelf hatch--lg"
+            id="ppolicy-shelf"
+            data-kind="create"
+            aria-labelledby="ppolicy-shelf-title"
+          >
+            <header class="sh-head">
+              <span class="sh-led" aria-hidden="true"></span>
+              <h2 class="sh-title" id="ppolicy-shelf-title">
+                New prompt policy
+              </h2>
+              <span class="sh-tag" aria-hidden="true" id="ppolicy-shelf-tag"
+                >PPO-NEW</span
+              >
+              <button class="sh-x" data-close aria-label="Close">✕</button>
+            </header>
+            <div class="sh-body">
+              <div
+                id="ppolicy-shelf-error"
+                class="sh-alert"
+                role="alert"
+                aria-live="assertive"
+                aria-atomic="true"
+              ></div>
+              <input id="ppolicy-id" type="hidden" />
+              <label for="ppolicy-name"
+                >Name
+                <span class="label-hint">slug-style identifier</span></label
+              >
+              <input
+                id="ppolicy-name"
+                type="text"
+                class="sh-mono"
+                placeholder="e.g. web_search, data_handling"
+                autocomplete="off"
+              />
+              <label for="ppolicy-gate"
+                >Tool gate
+                <span class="label-hint"
+                  >tool name or blank for unconditional</span
+                ></label
+              >
+              <input
+                id="ppolicy-gate"
+                type="text"
+                class="sh-mono"
+                placeholder="e.g. web_search"
+                autocomplete="off"
+              />
+              <label for="ppolicy-content"
+                >Content
+                <span class="label-hint"
+                  >markdown body for system message</span
+                ></label
+              >
+              <textarea
+                id="ppolicy-content"
+                rows="10"
+                class="sh-mono"
+                placeholder="## Policy Name&#10;&#10;Behavioral guidance..."
+                spellcheck="false"
+              ></textarea>
+              <label for="ppolicy-priority"
+                >Priority
+                <span class="label-hint"
+                  >higher = assembled later (closer to conversation)</span
+                ></label
+              >
+              <input
+                id="ppolicy-priority"
+                type="number"
+                value="0"
+                min="0"
+                max="9999"
+              />
+              <label class="toggle-switch" id="ppolicy-enabled-row" hidden>
+                <input id="ppolicy-enabled" type="checkbox" checked />
+                <span class="toggle-track" aria-hidden="true"></span>
+                <span class="toggle-label">Enabled</span>
+              </label>
+            </div>
+            <footer class="sh-foot">
+              <div class="sh-foot-meta"></div>
+              <button class="sh-btn" data-close>Cancel</button>
+              <button id="ppolicy-submit" class="sh-btn sh-btn--primary">
+                Create
+              </button>
+            </footer>
+          </dialog>
+
+          <!-- Heuristic-rule shelf (create + edit) — pane-scoped. Hidden id +
+               builtin flag decide PUT vs override-POST; the name field is
+               disabled for builtin rows. The settings-help-popover buttons
+               carry over verbatim (their toggle code is independent). -->
+          <dialog
+            class="hatch hatch--shelf hatch--lg"
+            id="hr-shelf"
+            data-kind="create"
+            aria-labelledby="hr-shelf-title"
+          >
+            <header class="sh-head">
+              <span class="sh-led" aria-hidden="true"></span>
+              <h2 class="sh-title" id="hr-shelf-title">New heuristic rule</h2>
+              <span class="sh-tag" aria-hidden="true" id="hr-shelf-tag"
+                >HR-NEW</span
+              >
+              <button class="sh-x" data-close aria-label="Close">✕</button>
+            </header>
+            <div class="sh-body">
+              <div
+                id="hr-shelf-error"
+                class="sh-alert"
+                role="alert"
+                aria-live="assertive"
+                aria-atomic="true"
+              ></div>
+              <input id="hr-id" type="hidden" />
+              <input id="hr-builtin" type="hidden" />
+              <input id="hr-priority" type="hidden" value="0" />
+              <label for="hr-name">Name</label>
+              <input
+                id="hr-name"
+                type="text"
+                class="sh-mono"
+                placeholder="my-custom-rule"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <div class="field-pair">
+                <div>
+                  <label for="hr-tier">Tier</label>
+                  <select id="hr-tier">
+                    <option>critical</option>
+                    <option>high</option>
+                    <option selected>medium</option>
+                    <option>low</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="hr-risk">Risk level</label>
+                  <select id="hr-risk">
+                    <option>critical</option>
+                    <option>high</option>
+                    <option selected>medium</option>
+                    <option>low</option>
+                  </select>
+                </div>
+              </div>
+              <label for="hr-rec">Recommendation</label>
+              <select id="hr-rec">
+                <option>approve</option>
+                <option selected>review</option>
+                <option>deny</option>
+              </select>
+              <label for="hr-tool"
+                >Tool pattern<button
+                  type="button"
+                  class="settings-help-btn"
+                  data-help-target="hr-tool-help"
+                  aria-label="Help for Tool Pattern"
+                  aria-expanded="false"
+                ></button
+              ></label>
+              <div
+                id="hr-tool-help"
+                class="settings-help-popover"
+                style="display: none"
+              >
+                fnmatch syntax: bash, write_file, mcp__*
+              </div>
+              <input
+                id="hr-tool"
+                type="text"
+                class="sh-mono"
+                value="bash"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <label for="hr-args"
+                >Arg patterns<button
+                  type="button"
+                  class="settings-help-btn"
+                  data-help-target="hr-args-help"
+                  aria-label="Help for Arg Patterns"
+                  aria-expanded="false"
+                ></button
+              ></label>
+              <div
+                id="hr-args-help"
+                class="settings-help-popover"
+                style="display: none"
+              >
+                One regex per line. Each pattern is matched against the
+                serialized tool arguments.
+              </div>
+              <textarea id="hr-args" rows="3" class="sh-mono"></textarea>
+              <label for="hr-conf"
+                >Confidence <span class="label-hint">0.0–1.0</span
+                ><button
+                  type="button"
+                  class="settings-help-btn"
+                  data-help-target="hr-conf-help"
+                  aria-label="Help for Confidence"
+                  aria-expanded="false"
+                ></button
+              ></label>
+              <div
+                id="hr-conf-help"
+                class="settings-help-popover"
+                style="display: none"
+              >
+                Rule confidence between 0.0 and 1.0. Higher values mean the rule
+                is more certain when it matches.
+              </div>
+              <input
+                id="hr-conf"
+                type="number"
+                step="0.05"
+                value="0.8"
+                min="0"
+                max="1"
+              />
+              <label for="hr-intent"
+                >Intent description
+                <span class="label-hint">supports {arg_snippet}</span></label
+              >
+              <input
+                id="hr-intent"
+                type="text"
+                placeholder="Detected dangerous operation: {arg_snippet}"
+                autocomplete="off"
+              />
+              <label for="hr-reason">Reasoning</label>
+              <input
+                id="hr-reason"
+                type="text"
+                placeholder="Explain why this is risky"
+                autocomplete="off"
+              />
+            </div>
+            <footer class="sh-foot">
+              <div class="sh-foot-meta"></div>
+              <button class="sh-btn" data-close>Cancel</button>
+              <button id="hr-submit" class="sh-btn sh-btn--primary">
+                Create
+              </button>
+            </footer>
+          </dialog>
+
+          <!-- Output-guard shelf (create + edit) — pane-scoped. Hidden id +
+               builtin flag decide PUT vs override-POST. The regex validator
+               sits in the FOOT (quiet button); its result stays in the body. -->
+          <dialog
+            class="hatch hatch--shelf hatch--lg"
+            id="ogp-shelf"
+            data-kind="create"
+            aria-labelledby="ogp-shelf-title"
+          >
+            <header class="sh-head">
+              <span class="sh-led" aria-hidden="true"></span>
+              <h2 class="sh-title" id="ogp-shelf-title">
+                New output-guard pattern
+              </h2>
+              <span class="sh-tag" aria-hidden="true" id="ogp-shelf-tag"
+                >OGP-NEW</span
+              >
+              <button class="sh-x" data-close aria-label="Close">✕</button>
+            </header>
+            <div class="sh-body">
+              <div
+                id="ogp-shelf-error"
+                class="sh-alert"
+                role="alert"
+                aria-live="assertive"
+                aria-atomic="true"
+              ></div>
+              <input id="ogp-id" type="hidden" />
+              <input id="ogp-builtin" type="hidden" />
+              <input id="ogp-priority" type="hidden" value="0" />
+              <label for="ogp-name">Name</label>
+              <input
+                id="ogp-name"
+                type="text"
+                class="sh-mono"
+                placeholder="my-pattern"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <div class="field-pair">
+                <div>
+                  <label for="ogp-cat">Category</label>
+                  <select id="ogp-cat">
+                    <option>prompt_injection</option>
+                    <option>credentials</option>
+                    <option>encoded_payloads</option>
+                    <option>adversarial_urls</option>
+                    <option>info_disclosure</option>
+                  </select>
+                </div>
+                <div>
+                  <label for="ogp-risk">Risk level</label>
+                  <select id="ogp-risk">
+                    <option>high</option>
+                    <option selected>medium</option>
+                    <option>low</option>
+                  </select>
+                </div>
+              </div>
+              <label for="ogp-pattern">Regex pattern</label>
+              <input
+                id="ogp-pattern"
+                type="text"
+                class="sh-mono"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <div
+                id="ogp-regex-result"
+                class="match-strip"
+                role="status"
+                aria-live="polite"
+              ></div>
+              <label for="ogp-flag">Flag name</label>
+              <input
+                id="ogp-flag"
+                type="text"
+                class="sh-mono"
+                placeholder="my_flag"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <label for="ogp-ann">Annotation</label>
+              <input
+                id="ogp-ann"
+                type="text"
+                placeholder="Human-readable description"
+                autocomplete="off"
+              />
+              <label for="ogp-flags"
+                >Pattern flags<button
+                  type="button"
+                  class="settings-help-btn"
+                  data-help-target="ogp-flags-help"
+                  aria-label="Help for Pattern Flags"
+                  aria-expanded="false"
+                ></button
+              ></label>
+              <div
+                id="ogp-flags-help"
+                class="settings-help-popover"
+                style="display: none"
+              >
+                Comma-separated regex compilation flags: IGNORECASE, MULTILINE,
+                DOTALL.
+              </div>
+              <input
+                id="ogp-flags"
+                type="text"
+                class="sh-mono"
+                autocomplete="off"
+              />
+              <div class="field-pair">
+                <label class="toggle-switch">
+                  <input id="ogp-cred" type="checkbox" />
+                  <span class="toggle-track" aria-hidden="true"></span>
+                  <span class="toggle-label">Is credential</span>
+                </label>
+                <div>
+                  <label for="ogp-redact">Redact label</label>
+                  <input
+                    id="ogp-redact"
+                    type="text"
+                    placeholder="api_key"
+                    autocomplete="off"
+                  />
+                </div>
+              </div>
+            </div>
+            <footer class="sh-foot">
+              <div class="sh-foot-meta"></div>
+              <button id="ogp-validate" class="sh-btn sh-btn--quiet">
+                Validate regex
+              </button>
+              <button class="sh-btn" data-close>Cancel</button>
+              <button id="ogp-submit" class="sh-btn sh-btn--primary">
+                Create
+              </button>
+            </footer>
+          </dialog>
+
+          <!-- Memory-detail shelf (inspect) — pane-scoped read-out; the body
+               is rendered by showMemoryDetailModal. The foot keeps the Delete
+               action wired after the record loads. -->
+          <dialog
+            class="hatch hatch--shelf hatch--lg"
+            id="memory-detail-shelf"
+            data-kind="inspect"
+            aria-labelledby="memory-detail-shelf-title"
+          >
+            <header class="sh-head">
+              <span class="sh-led" aria-hidden="true"></span>
+              <h2 class="sh-title" id="memory-detail-shelf-title">
+                Memory detail
+              </h2>
+              <span class="sh-tag" aria-hidden="true">MEM-INFO</span>
+              <button class="sh-x" data-close aria-label="Close">✕</button>
+            </header>
+            <div class="sh-body">
+              <div id="memory-detail-body"></div>
+            </div>
+            <footer class="sh-foot">
+              <div class="sh-foot-meta"></div>
+              <button
+                id="mem-detail-delete"
+                class="sh-btn sh-btn--quiet sh-btn--quiet-danger"
+              >
+                Delete
+              </button>
+              <button class="sh-btn" data-close>Close</button>
+            </footer>
+          </dialog>
+
+          <!-- Skill shelf (create + edit) — pane-scoped. A hidden skl-id decides
+               POST vs PUT; spec/manifest fields lock for readonly (installed)
+               skills and the head lock button runs the unlock-confirm flow. The
+               ctm-/etm- prefixed blocks below are mode-exclusive (create pending
+               resources vs edit server-backed resources + scan), toggled by the
+               show functions. -->
+          <dialog
+            class="hatch hatch--shelf hatch--xl"
+            id="skill-shelf"
+            data-kind="create"
+            aria-labelledby="skill-shelf-title"
+          >
+            <header class="sh-head">
+              <span class="sh-led" aria-hidden="true"></span>
+              <h2 class="sh-title" id="skill-shelf-title">New skill</h2>
+              <button
+                id="skl-lock"
+                class="sh-x skl-lock"
+                type="button"
+                hidden
+                aria-label="Customize skill (detach from upstream and unlock editing)"
+                title="Customize — detach from upstream and unlock editing"
+              >
+                <span aria-hidden="true">🔒︎</span>
+              </button>
+              <span class="sh-tag" aria-hidden="true" id="skill-shelf-tag"
+                >SKL-NEW</span
+              >
+              <button class="sh-x" data-close aria-label="Close">✕</button>
+            </header>
+            <div class="sh-body">
+              <div
+                id="skill-shelf-error"
+                class="sh-alert"
+                role="alert"
+                aria-live="assertive"
+                aria-atomic="true"
+              ></div>
+              <input id="skl-id" type="hidden" />
+              <div class="skill-spec-body">
+                <div class="skill-spec-col skill-spec-col-meta">
+                  <div class="skill-spec-section">
+                    <h3 class="skill-spec-heading">Identity</h3>
+                    <label for="skl-name">Name</label>
+                    <input
+                      id="skl-name"
+                      type="text"
+                      placeholder="e.g. code-review"
+                      autocomplete="off"
+                    />
+                    <label for="skl-category">Category</label>
+                    <select id="skl-category">
+                      <option value="general">General</option>
+                      <option value="engineering">Engineering</option>
+                      <option value="support">Support</option>
+                      <option value="custom">Custom</option>
+                    </select>
+                    <label for="skl-description">Description</label>
+                    <textarea
+                      id="skl-description"
+                      rows="2"
+                      placeholder="Brief description for skill discovery"
+                    ></textarea>
+                  </div>
+                  <div class="skill-spec-section">
+                    <h3 class="skill-spec-heading">Manifest</h3>
+                    <label for="skl-tags">Tags</label>
+                    <input
+                      id="skl-tags"
+                      type="text"
+                      placeholder="python, review, quality"
+                    />
+                    <label for="skl-author">Author</label>
+                    <input
+                      id="skl-author"
+                      type="text"
+                      placeholder="Author name"
+                    />
+                    <label for="skl-version">Version</label>
+                    <input id="skl-version" type="text" placeholder="1.0.0" />
+                    <label for="skl-license">License</label>
+                    <select id="skl-license">
+                      <option value="">— not specified —</option>
+                      <option value="MIT">MIT</option>
+                      <option value="Apache-2.0">Apache-2.0</option>
+                      <option value="GPL-2.0">GPL-2.0</option>
+                      <option value="GPL-3.0">GPL-3.0</option>
+                      <option value="LGPL-2.1">LGPL-2.1</option>
+                      <option value="LGPL-3.0">LGPL-3.0</option>
+                      <option value="AGPL-3.0">AGPL-3.0</option>
+                      <option value="BSD-2-Clause">BSD-2-Clause</option>
+                      <option value="BSD-3-Clause">BSD-3-Clause</option>
+                      <option value="ISC">ISC</option>
+                      <option value="MPL-2.0">MPL-2.0</option>
+                      <option value="Unlicense">Unlicense</option>
+                      <option value="Proprietary">Proprietary</option>
+                    </select>
+                    <label for="skl-compatibility"
+                      >Compatibility<button
+                        type="button"
+                        class="settings-help-btn"
+                        data-help-target="skl-compatibility-help"
+                        aria-label="Help for Compatibility"
+                        aria-expanded="false"
+                      ></button
+                    ></label>
+                    <div
+                      id="skl-compatibility-help"
+                      class="settings-help-popover"
+                      style="display: none"
+                    >
+                      Environment requirements like other tools, services, or
+                      runtimes the skill expects. Max 500 chars.
+                    </div>
+                    <input
+                      id="skl-compatibility"
+                      type="text"
+                      placeholder="Requires git, docker, etc."
+                      maxlength="500"
+                    />
+                    <label for="skl-paths"
+                      >Paths<button
+                        type="button"
+                        class="settings-help-btn"
+                        data-help-target="skl-paths-help"
+                        aria-label="Help for Paths"
+                        aria-expanded="false"
+                      ></button
+                    ></label>
+                    <div
+                      id="skl-paths-help"
+                      class="settings-help-popover"
+                      style="display: none"
+                    >
+                      Glob patterns gating model-initiated autoload, e.g.
+                      <code>**/*.py</code>. Comma-separated. Maps to SKILL.md
+                      <code>paths:</code>. Filter consumer pending.
+                    </div>
+                    <input
+                      id="skl-paths"
+                      type="text"
+                      placeholder="**/*.py, packages/api/**"
+                    />
+                    <label class="toggle-switch">
+                      <input id="skl-hidden-from-menu" type="checkbox" />
+                      <span class="toggle-track" aria-hidden="true"></span>
+                      <span class="toggle-label"
+                        >Hide from skill picker<button
+                          type="button"
+                          class="settings-help-btn"
+                          data-help-target="skl-hidden-from-menu-help"
+                          aria-label="Help for Hide from skill picker"
+                          aria-expanded="false"
+                        ></button
+                      ></span>
+                    </label>
+                    <div
+                      id="skl-hidden-from-menu-help"
+                      class="settings-help-popover"
+                      style="display: none"
+                    >
+                      Hides the skill from the user-facing <code>/skill</code>
+                      picker. The model can still load it via the
+                      <code>skills</code> tool. Maps to SKILL.md
+                      <code>user-invocable: false</code>.
+                    </div>
+                    <label for="skl-arguments"
+                      >Arguments<button
+                        type="button"
+                        class="settings-help-btn"
+                        data-help-target="skl-arguments-help"
+                        aria-label="Help for Arguments"
+                        aria-expanded="false"
+                      ></button
+                    ></label>
+                    <div
+                      id="skl-arguments-help"
+                      class="settings-help-popover"
+                      style="display: none"
+                    >
+                      Named positional slots substituted as
+                      <code>$&lt;name&gt;</code> in the skill body.
+                      Comma-separated. Maps to SKILL.md <code>arguments:</code>.
+                    </div>
+                    <input
+                      id="skl-arguments"
+                      type="text"
+                      placeholder="issue, branch"
+                    />
+                    <label for="skl-argument-hint"
+                      >Argument hint<button
+                        type="button"
+                        class="settings-help-btn"
+                        data-help-target="skl-argument-hint-help"
+                        aria-label="Help for Argument hint"
+                        aria-expanded="false"
+                      ></button
+                    ></label>
+                    <div
+                      id="skl-argument-hint-help"
+                      class="settings-help-popover"
+                      style="display: none"
+                    >
+                      Display string shown next to slash-command autocomplete,
+                      e.g.
+                      <code>[issue-number]</code>. Maps to SKILL.md
+                      <code>argument-hint:</code>.
+                    </div>
+                    <input
+                      id="skl-argument-hint"
+                      type="text"
+                      placeholder="[issue-number]"
+                      maxlength="128"
+                    />
+                  </div>
+                </div>
+                <div class="skill-spec-col skill-spec-col-content">
+                  <div class="skill-spec-section skill-spec-section-content">
+                    <h3 class="skill-spec-heading">
+                      Skill Content
+                      <span class="label-hint"
+                        >available: {{model}}, {{ws_id}}, {{node_id}}</span
+                      >
+                    </h3>
+                    <div
+                      class="skill-paste-hint"
+                      id="skl-paste-hint"
+                      aria-live="polite"
+                    >
+                      <span class="skill-paste-hint-rest">
+                        Tip: paste a SKILL.md (with
+                        <code>---</code> frontmatter) to auto-fill the form.
+                      </span>
+                      <span class="skill-paste-hint-busy" hidden>
+                        Parsing SKILL.md&hellip;
+                      </span>
+                    </div>
+                    <textarea
+                      id="skl-content"
+                      class="skill-content-area"
+                      aria-describedby="skl-paste-hint"
+                      placeholder="You are a code reviewer using {{model}}..."
+                    ></textarea>
+                    <div id="skl-variables" class="match-strip"></div>
+                  </div>
+                </div>
+              </div>
+              <details class="rawhatch">
+                <summary>
+                  Runtime Config
+                  <span class="label-hint">enabled, approvals, notifications</span>
+                </summary>
+                <div class="rawhatch-body">
+                  <label class="toggle-switch">
+                    <input id="sklc-auto-approve" type="checkbox" />
+                    <span class="toggle-track" aria-hidden="true"></span>
+                    <span class="toggle-label">Auto-approve all tools</span>
+                  </label>
+                  <label for="sklc-allowed-tools"
+                    >Allowed Tools
+                    <span class="label-hint"
+                      >comma-separated tool names for auto-approve</span
+                    ></label
+                  >
+                  <input
+                    id="sklc-allowed-tools"
+                    type="text"
+                    placeholder="bash, read_file, write_file"
+                  />
+                  <label for="sklc-notify-on-complete"
+                    >Notify on completion
+                    <span class="label-hint">optional</span></label
+                  >
+                  <textarea
+                    id="sklc-notify-on-complete"
+                    rows="2"
+                    placeholder='[{"channel_type":"discord","channel_id":"123..."},{"channel_type":"slack","channel_id":"C0..."}]'
+                    spellcheck="false"
+                    aria-describedby="sklc-notify-hint"
+                  ></textarea>
+                  <span
+                    id="sklc-notify-hint"
+                    class="label-hint hint-block"
+                    style="margin-top: 3px"
+                    >JSON array. Each: channel_type + channel_id or
+                    user_id</span
+                  >
+                  <label class="toggle-switch">
+                    <input id="sklc-enabled" type="checkbox" checked />
+                    <span class="toggle-track" aria-hidden="true"></span>
+                    <span class="toggle-label">Enabled</span>
+                  </label>
+                </div>
+              </details>
+              <div id="etm-scan-section" class="admin-field" hidden>
+                <span class="admin-field-heading" id="etm-scan-heading"
+                  >Security Scan</span
+                >
+                <div
+                  id="etm-scan-report"
+                  aria-labelledby="etm-scan-heading"
+                ></div>
+                <button
+                  type="button"
+                  id="etm-rescan-btn"
+                  class="admin-btn-action"
+                  style="margin-top: 8px"
+                >
+                  Re-scan
+                </button>
+              </div>
+              <details id="ctm-resources-section" class="rawhatch">
+                <summary>
+                  Resources
+                  <span class="label-hint"
+                    >bundled files (scripts, references, assets)</span
+                  >
+                </summary>
+                <div class="rawhatch-body">
+                  <div
+                    id="ctm-resources-list"
+                    role="list"
+                    aria-live="polite"
+                    aria-label="Pending resources"
+                  ></div>
+                  <label for="ctm-res-path">Path</label>
+                  <input
+                    id="ctm-res-path"
+                    type="text"
+                    placeholder="scripts/setup.sh or references/guide.md"
+                  />
+                  <label for="ctm-res-content-type">Content Type</label>
+                  <input
+                    id="ctm-res-content-type"
+                    type="text"
+                    value="text/plain"
+                  />
+                  <label for="ctm-res-content">Content</label>
+                  <textarea
+                    id="ctm-res-content"
+                    rows="4"
+                    placeholder="Resource file content"
+                  ></textarea>
+                  <button
+                    type="button"
+                    id="ctm-res-add"
+                    class="admin-btn-action"
+                    style="margin-top: 8px"
+                  >
+                    Add Resource
+                  </button>
+                </div>
+              </details>
+              <details id="etm-resources-section" class="rawhatch" hidden>
+                <summary>
+                  Resources
+                  <span class="label-hint">bundled files for this skill</span>
+                </summary>
+                <div class="rawhatch-body">
+                  <div
+                    id="etm-resources-list"
+                    role="list"
+                    aria-live="polite"
+                    aria-label="Skill resources"
+                  ></div>
+                  <button
+                    type="button"
+                    id="etm-add-resource-btn"
+                    class="admin-btn-action"
+                    style="margin-top: 8px"
+                  >
+                    Add Resource
+                  </button>
+                  <div id="etm-add-resource-form" style="display: none">
+                    <label for="etm-res-path">Path</label>
+                    <input
+                      id="etm-res-path"
+                      type="text"
+                      placeholder="scripts/setup.sh or references/guide.md"
+                    />
+                    <label for="etm-res-content-type">Content Type</label>
+                    <input
+                      id="etm-res-content-type"
+                      type="text"
+                      value="text/plain"
+                    />
+                    <label for="etm-res-content">Content</label>
+                    <textarea
+                      id="etm-res-content"
+                      rows="4"
+                      placeholder="Resource file content"
+                    ></textarea>
+                    <button
+                      type="button"
+                      id="etm-res-submit"
+                      class="admin-btn-action"
+                      style="margin-top: 8px"
+                    >
+                      Upload
+                    </button>
+                  </div>
+                </div>
+              </details>
+            </div>
+            <footer class="sh-foot">
+              <div class="sh-foot-meta" id="skill-shelf-meta"></div>
+              <button id="skl-cancel" class="sh-btn" data-close>Cancel</button>
+              <button id="skl-submit" class="sh-btn sh-btn--primary">
+                Create
+              </button>
+            </footer>
+          </dialog>
+        </div>
+        <!-- /admin-layout -->
+      </div>
+    </div>
+
+    <div id="toast" role="status" aria-live="polite"></div>
+    <script>
+      window.TURNSTONE_AUTH_TITLE = "turnstone console";
+      window.TURNSTONE_TOAST_TIMEOUT = 4000;
+      // L-shell capability flags — console is the cluster front-door (rail
+      // Cluster section on); a standalone turnstone-server would flip these.
+      window.TURNSTONE_SHELL_CAPS = {
+        cluster: true,
+        orchestration: true,
+        brandSub: "console",
+      };
+      // Pane accelerators bind to Ctrl on macOS (the browser owns Cmd and
+      // leaves Ctrl free) and to Alt on Windows/Linux (Ctrl is the browser's
+      // own switch-tab accelerator).  Must match what app.js / shell.js listen
+      // for on this host.
+      const PANE_MOD =
+        navigator.platform && navigator.platform.indexOf("Mac") > -1
+          ? "Ctrl"
+          : "Alt";
+      window.TURNSTONE_KB_SHORTCUTS = [
+        {
+          title: "Navigation",
+          keys: [
+            {
+              desc: "Activate card / row",
+              badge: '<span class="kb-key">Enter</span>',
+            },
+            {
+              desc: "Activate card / row",
+              badge: '<span class="kb-key">Space</span>',
+            },
+            {
+              desc: "Navigate rows",
+              badge:
+                '<span class="kb-key">\u2191</span> <span class="kb-key">\u2193</span>',
+            },
+          ],
+        },
+        {
+          title: "Panes",
+          keys: [
+            {
+              desc: "Switch pane",
+              badge: `<span class="kb-key">${PANE_MOD}+1</span>\u2026<span class="kb-key">${PANE_MOD}+9</span>`,
+            },
+            {
+              desc: "Close pane",
+              badge: `<span class="kb-key">${PANE_MOD}+W</span>`,
+            },
+            {
+              desc: "Edit title",
+              badge: `<span class="kb-key">${PANE_MOD}+Shift+E</span>`,
+            },
+            {
+              desc: "Refresh title",
+              badge: `<span class="kb-key">${PANE_MOD}+Shift+R</span>`,
+            },
+            {
+              desc: "Delete workstream",
+              badge: `<span class="kb-key">${PANE_MOD}+Shift+X</span>`,
+            },
+          ],
+        },
+        {
+          title: "General",
+          keys: [
+            {
+              desc: "Submit form from textarea",
+              badge:
+                '<span class="kb-key">' +
+                (navigator.platform && navigator.platform.indexOf("Mac") > -1
+                  ? "\u2318"
+                  : "Ctrl") +
+                '</span>+<span class="kb-key">Enter</span>',
+            },
+            {
+              desc: "Toggle dashboard",
+              badge: '<span class="kb-key">Ctrl+D</span>',
+            },
+            { desc: "Show this help", badge: '<span class="kb-key">?</span>' },
+            { desc: "Close overlay", badge: '<span class="kb-key">Esc</span>' },
+          ],
+        },
+      ];
+    </script>
+    <!-- Two script lanes:
+         CLASSIC (parse-time): theme.js (must paint the stored theme before
+         first render — a deferred module would flash), the vendored libs
+         (katex/hljs — lazy typeof-guarded by renderer.js), and the legacy
+         admin/governance/app bundles at the end of the body.
+         MODULE (deferred): the shared substrate — each exports its API and
+         installs a transitional window bridge for the classic bundles, which
+         only touch the globals at boot/event time (after modules evaluate). -->
+    <script src="/shared/theme.js"></script>
+    <script type="module" src="/shared/utils.js"></script>
+    <script type="module" src="/shared/cards.js"></script>
+    <script type="module" src="/shared/toast.js"></script>
+    <!-- cards/shell import auth.js. A separate versioned script URL would
+         create a second auth instance with independent login state. -->
+    <script type="module" src="/shared/hatch.js"></script>
+    <script type="module" src="/shared/kb.js"></script>
+    <script type="module" src="/shared/projects.js"></script>
+    <script type="module" src="/shared/personas.js"></script>
+    <script type="module" src="/shared/models.js"></script>
+    <script type="module" src="/shared/skills.js"></script>
+    <script type="module" src="/shared/project_creator.js"></script>
+    <script type="module" src="/shared/composer_paste_text.js"></script>
+    <script type="module" src="/shared/composer.js"></script>
+    <!-- coordinator-pane deps (step 4): the controller builds its chrome + uses
+         the shared composer/renderer stack; load before the shell module -->
+    <script type="module" src="/shared/composer_attachments.js"></script>
+    <script type="module" src="/shared/composer_queue.js"></script>
+    <script type="module" src="/shared/status_bar.js"></script>
+    <script src="/shared/katex-0.19.1/katex.min.js"></script>
+    <script src="/shared/hljs-11.12.0/highlight.min.js"></script>
+    <script type="module" src="/shared/renderer.js"></script>
+
+    <dialog
+      class="hatch hatch--dialog"
+      id="continue-session-dialog"
+      aria-labelledby="continue-session-title"
+      aria-describedby="continue-session-description"
+    >
+      <header class="sh-head">
+        <span class="sh-led" aria-hidden="true"></span>
+        <h2 class="sh-title" id="continue-session-title">Continue elsewhere</h2>
+        <button class="sh-x" data-close aria-label="Close">✕</button>
+      </header>
+      <div class="sh-body">
+        <p class="sh-prose" id="continue-session-description">
+          Start a separate conversation from the saved history on another node.
+          The original conversation stays saved. Files on its node and running
+          tools are not transferred.
+        </p>
+        <label for="continue-session-node">Destination node</label>
+        <select id="continue-session-node" autofocus></select>
+        <p id="continue-session-error" class="sh-alert" role="alert"></p>
+      </div>
+      <footer class="sh-foot">
+        <div class="sh-foot-meta"></div>
+        <button class="sh-btn" data-close>Cancel</button>
+        <button id="continue-session-submit" class="sh-btn sh-btn--primary">
+          Create continuation
+        </button>
+      </footer>
+    </dialog>
+
+    <!-- Token Created (show-once) Modal -->
+    <dialog
+      class="hatch hatch--dialog"
+      id="token-created-dialog"
+      data-kind="success"
+      aria-labelledby="token-created-title"
+    >
+      <header class="sh-head">
+        <span class="sh-led" aria-hidden="true"></span>
+        <h2 class="sh-title" id="token-created-title">Token created</h2>
+        <span class="sh-tag" aria-hidden="true">TOK-ISSUE</span>
+        <button class="sh-x" data-close aria-label="Close">✕</button>
+      </header>
+      <div class="sh-body">
+        <div id="token-created-value" class="sh-artifact"></div>
+        <p class="sh-callout">
+          Shown once — store it now. Turnstone keeps only the hash.
+        </p>
+      </div>
+      <footer class="sh-foot">
+        <div class="sh-foot-meta"></div>
+        <button class="sh-btn" data-close>Done</button>
+        <button id="tc-copy" class="sh-btn sh-btn--primary" autofocus>
+          Copy token
+        </button>
+      </footer>
+    </dialog>
+
+    <!-- Confirm Action Modal (reusable) -->
+    <dialog
+      class="hatch hatch--dialog"
+      id="confirm-dialog"
+      data-kind="danger"
+      role="alertdialog"
+      aria-labelledby="confirm-title"
+      aria-describedby="confirm-message"
+    >
+      <header class="sh-head">
+        <span class="sh-led" aria-hidden="true"></span>
+        <h2 class="sh-title" id="confirm-title">Confirm</h2>
+        <button class="sh-x" data-close aria-label="Close">✕</button>
+      </header>
+      <div class="sh-body">
+        <p class="sh-prose" id="confirm-message"></p>
+      </div>
+      <footer class="sh-foot">
+        <div class="sh-foot-meta"></div>
+        <button class="sh-btn" data-close autofocus>Cancel</button>
+        <button id="confirm-submit" class="sh-btn sh-btn--danger">
+          Confirm
+        </button>
+      </footer>
+    </dialog>
+
+    <!-- Install MCP Server (document-modal) — the summary/source/fields
+         containers are populated by _showInstallMcpModal from the registry
+         entry; the dialog shell is static. -->
+    <dialog
+      class="hatch hatch--dialog"
+      id="mcp-install-dialog"
+      data-kind="create"
+      aria-labelledby="mcp-install-title"
+    >
+      <header class="sh-head">
+        <span class="sh-led" aria-hidden="true"></span>
+        <h2 class="sh-title" id="mcp-install-title">Install MCP server</h2>
+        <span class="sh-tag" aria-hidden="true">MCP-INSTALL</span>
+        <button class="sh-x" data-close aria-label="Close">✕</button>
+      </header>
+      <div class="sh-body">
+        <div
+          id="mcp-install-error"
+          class="sh-alert"
+          role="alert"
+          aria-live="assertive"
+          aria-atomic="true"
+        ></div>
+        <div id="mcp-install-summary"></div>
+        <div id="mcp-install-source-select"></div>
+        <div id="mcp-install-fields"></div>
+      </div>
+      <footer class="sh-foot">
+        <div class="sh-foot-meta"></div>
+        <button class="sh-btn" data-close>Cancel</button>
+        <button
+          id="mcp-install-submit"
+          class="sh-btn sh-btn--primary"
+          autofocus
+        >
+          Install
+        </button>
+      </footer>
+    </dialog>
+
+    <!-- Delete coordinators confirmation (batch, document-modal) — the list,
+         foot meta and action label are populated by the shared cards.js
+         controller (idPrefix "coord-delete"). -->
+    <dialog
+      class="hatch hatch--dialog hatch--md"
+      id="coord-delete-dialog"
+      data-kind="danger"
+      role="alertdialog"
+      aria-labelledby="coord-delete-title"
+      aria-describedby="coord-delete-count"
+    >
+      <header class="sh-head">
+        <span class="sh-led" aria-hidden="true"></span>
+        <h2 class="sh-title" id="coord-delete-title">Delete saved sessions</h2>
+        <button class="sh-x" data-close aria-label="Close">✕</button>
+      </header>
+      <div class="sh-body">
+        <div
+          id="coord-delete-error"
+          class="sh-alert"
+          role="alert"
+          aria-live="assertive"
+          aria-atomic="true"
+        ></div>
+        <p
+          class="sh-prose"
+          id="coord-delete-count"
+          aria-live="polite"
+          aria-atomic="true"
+        ></p>
+        <div id="coord-delete-list"></div>
+      </div>
+      <footer class="sh-foot">
+        <div class="sh-foot-meta" id="coord-delete-meta"></div>
+        <button class="sh-btn" data-close autofocus>Cancel</button>
+        <button id="coord-delete-confirm-btn" class="sh-btn sh-btn--danger">
+          Delete
+        </button>
+      </footer>
+    </dialog>
+
+    <script src="/static/schedule_builder.js"></script>
+    <script src="/static/admin.js"></script>
+    <script src="/static/governance.js"></script>
+    <script src="/static/app.js"></script>
+    <!-- L-shell (ES module) — deferred, so it runs after the classic scripts
+         above and drives window.TS_APP.boot().  It imports the coordinator +
+         interactive panes (both ES modules), so neither is <script>-tagged here. -->
+    <script type="module" src="/shared/shell.js"></script>
+  </body>
+</html>

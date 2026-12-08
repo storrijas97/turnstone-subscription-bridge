@@ -1,7 +1,7 @@
 From e7c4c22a99a9a566dbbd1719b2def5c90d8b2100 Mon Sep 17 00:00:00 2001
 From: storrijas97 <sltorrij@iu.edu>
 Date: Tue, 8 Dec 2026 08:47:28 -0500
-Subject: [PATCH] feat(console): Models > Subscriptions for a subscription
+Subject: [PATCH 1/2] feat(console): Models > Subscriptions for a subscription
  bridge sidecar
 
 Adds a Subscriptions tab under Models that drives a
@@ -1151,6 +1151,236 @@ index c441ce4f..f3189273 100644
      ]
      return {d.key: d for d in defs}
  
+-- 
+2.53.0
+
+
+From 9e51ce3f0b5b710deaee8be907041ac8fabb116c Mon Sep 17 00:00:00 2001
+From: storrijas97 <sltorrij@iu.edu>
+Date: Tue, 8 Dec 2026 08:58:57 -0500
+Subject: [PATCH 2/2] feat(console): group subscription models by family, carry
+ per-model effort support
+
+The bridge now reports each model the account offers (for Claude, the
+specific versions from Claude Code's own picker plus an always-latest
+alias per family) with a group, an optional note and supports_effort.
+The picker shows one labelled grid per group and the note under the
+model; Add all asks first when it would add noted models. Definitions
+take supports_effort from the bridge row.
+---
+ tests/test_subscriptions_console.py | 16 +++++++++
+ turnstone/console/server.py         | 41 +++++++++++++++------
+ turnstone/console/static/admin.js   | 55 +++++++++++++++++++++++++----
+ 3 files changed, 96 insertions(+), 16 deletions(-)
+
+diff --git a/tests/test_subscriptions_console.py b/tests/test_subscriptions_console.py
+index a39d557d..4a399e05 100644
+--- a/tests/test_subscriptions_console.py
++++ b/tests/test_subscriptions_console.py
+@@ -159,3 +159,19 @@ def test_bridge_error_text() -> None:
+     assert console_server._bridge_error_text({"error": {"message": "nope"}}, 400) == "nope"
+     assert console_server._bridge_error_text({"error": "flat"}, 400) == "flat"
+     assert console_server._bridge_error_text(None, 502) == "bridge returned HTTP 502"
++
++
++def test_capabilities_follow_bridge_metadata(db: SQLiteBackend) -> None:
++    state = _state(db)
++    meta = {
++        "claude-haiku-4-5-20251001": {"id": "claude-haiku-4-5-20251001", "supports_effort": False},
++        "claude-opus-5-5": {"id": "claude-opus-5-5", "supports_effort": True},
++    }
++    created, _ = console_server._create_subscription_definitions(
++        db, state, "claude", list(meta), "admin", "", meta
++    )
++    assert created == ["claude-haiku-4-5-20251001-subscription", "claude-opus-5-5-subscription"]
++    haiku = db.get_model_definition_by_alias("claude-haiku-4-5-20251001-subscription")
++    opus = db.get_model_definition_by_alias("claude-opus-5-5-subscription")
++    assert json.loads(haiku["capabilities"])["supports_effort"] is False
++    assert json.loads(opus["capabilities"])["supports_effort"] is True
+diff --git a/turnstone/console/server.py b/turnstone/console/server.py
+index 105a7267..4f6a04fd 100644
+--- a/turnstone/console/server.py
++++ b/turnstone/console/server.py
+@@ -16060,9 +16060,10 @@ def _subscription_alias(backend: str, model: str) -> str:
+     return f"{base}-chatgpt" if backend == "chatgpt" else f"{base}-subscription"
+ 
+ 
+-def _subscription_capabilities(backend: str) -> dict[str, Any]:
++def _subscription_capabilities(backend: str, meta: dict[str, Any] | None = None) -> dict[str, Any]:
++    """Capabilities for a bridge model; *meta* is the bridge's row for it (``supports_effort``)."""
+     caps: dict[str, Any] = {
+-        "supports_effort": True,
++        "supports_effort": bool((meta or {}).get("supports_effort", True)),
+         "supports_vision": True,
+         "supports_web_search": False,
+         "supports_audio_input": False,
+@@ -16085,9 +16086,18 @@ def _subscription_existing(storage: Any, base_url: str) -> dict[str, str]:
+ 
+ 
+ def _create_subscription_definitions(
+-    storage: Any, app_state: Any, backend: str, models: list[str], audit_uid: str, ip: str
++    storage: Any,
++    app_state: Any,
++    backend: str,
++    models: list[str],
++    audit_uid: str,
++    ip: str,
++    meta: dict[str, dict[str, Any]] | None = None,
+ ) -> tuple[list[str], list[dict[str, str]]]:
+-    """Create model definitions for *models* (ids the bridge offers). Blocking."""
++    """Create model definitions for *models* (ids the bridge offers). Blocking.
++
++    *meta* maps a model id to the bridge's row for it (capability hints).
++    """
+     import uuid
+ 
+     from turnstone.core.audit import record_audit
+@@ -16122,7 +16132,7 @@ def _create_subscription_definitions(
+             api_key=key,
+             context_window=context_window,
+             max_concurrency=2,
+-            capabilities=json.dumps(_subscription_capabilities(backend)),
++            capabilities=json.dumps(_subscription_capabilities(backend, (meta or {}).get(model))),
+             enabled=True,
+             created_by=audit_uid,
+             temperature=None,
+@@ -16177,16 +16187,19 @@ async def _subscriptions_sync_once(app: Any) -> list[str]:
+         return []
+     created: list[str] = []
+     for backend in _SUBSCRIPTION_BACKENDS:
+-        ids = [m["id"] for m in models.get(backend) or [] if isinstance(m, dict) and m.get("id")]
+-        if ids:
++        rows = {
++            m["id"]: m for m in models.get(backend) or [] if isinstance(m, dict) and m.get("id")
++        }
++        if rows:
+             new, _ = await asyncio.to_thread(
+                 _create_subscription_definitions,
+                 storage,
+                 app.state,
+                 backend,
+-                ids,
++                list(rows),
+                 "subscriptions-sync",
+                 "",
++                rows,
+             )
+             created.extend(new)
+     if created:
+@@ -16328,7 +16341,8 @@ async def admin_subscriptions_add_models(request: Request) -> JSONResponse:
+     status, models = await _bridge_call(request.app.state, "GET", "/admin/models")
+     if status != 200 or not isinstance(models, dict):
+         return _bridge_response(status, models)
+-    offered = [m["id"] for m in models.get(backend) or [] if isinstance(m, dict) and m.get("id")]
++    rows = {m["id"]: m for m in models.get(backend) or [] if isinstance(m, dict) and m.get("id")}
++    offered = list(rows)
+     wanted = body.get("models")
+     if wanted == "all":
+         chosen = offered
+@@ -16346,7 +16360,14 @@ async def admin_subscriptions_add_models(request: Request) -> JSONResponse:
+         )
+     audit_uid, ip = _audit_context(request)
+     created, skipped = await asyncio.to_thread(
+-        _create_subscription_definitions, storage, request.app.state, backend, chosen, audit_uid, ip
++        _create_subscription_definitions,
++        storage,
++        request.app.state,
++        backend,
++        chosen,
++        audit_uid,
++        ip,
++        rows,
+     )
+     if created:
+         await _reload_models_everywhere(request.app)
+diff --git a/turnstone/console/static/admin.js b/turnstone/console/static/admin.js
+index 6932d385..ff58c855 100644
+--- a/turnstone/console/static/admin.js
++++ b/turnstone/console/static/admin.js
+@@ -7398,12 +7398,31 @@ function _subsModelList(backend, info) {
+       }),
+     ];
+   }
+-  const list = _subsEl("div", {
+-    style:
+-      "display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); " +
+-      "gap: 4px 16px; margin-top: 10px",
+-  });
++  // Rows may carry a "group" (Claude families: Opus, Sonnet, ...); keep the
++  // bridge's order and start a labelled grid for each new group.
++  const list = _subsEl("div", { style: "margin-top: 10px" });
++  let grid = null;
++  let currentGroup;
+   models.forEach(function (m) {
++    const group = m.group || "";
++    if (grid === null || group !== currentGroup) {
++      currentGroup = group;
++      if (group) {
++        list.appendChild(
++          _subsEl("div", {
++            class: "admin-field-heading",
++            style: "margin: 10px 0 4px",
++            text: group,
++          }),
++        );
++      }
++      grid = _subsEl("div", {
++        style:
++          "display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); " +
++          "gap: 4px 16px",
++      });
++      list.appendChild(grid);
++    }
+     const cb = _subsEl("input", {
+       type: "checkbox",
+       "data-subs-backend": backend,
+@@ -7413,7 +7432,7 @@ function _subsModelList(backend, info) {
+       cb.checked = true;
+       cb.disabled = true;
+     }
+-    list.appendChild(
++    grid.appendChild(
+       _subsEl(
+         "label",
+         {
+@@ -7429,6 +7448,12 @@ function _subsModelList(backend, info) {
+                 "color: var(--fg-dim); font-family: var(--font-mono); font-size: 11px",
+               text: m.alias ? "  added as " + m.alias : "  " + m.id,
+             }),
++            m.note
++              ? _subsEl("div", {
++                  style: "color: var(--caution); font-size: 11px",
++                  text: m.note,
++                })
++              : null,
+           ]),
+         ],
+       ),
+@@ -7467,6 +7492,24 @@ function _subsModelList(backend, info) {
+             class: "admin-action-btn admin-action-btn-ghost",
+             text: "Add all",
+             onclick: function () {
++              const flagged = models.filter(function (m) {
++                return m.note && !m.alias;
++              });
++              if (
++                flagged.length &&
++                !confirm(
++                  "Add all includes " +
++                    flagged
++                      .map(function (m) {
++                        return m.label || m.id;
++                      })
++                      .join(", ") +
++                    ": " +
++                    flagged[0].note +
++                    ". Add them anyway?",
++                )
++              )
++                return;
+               _subsAddModels(backend, "all");
+             },
+           }),
 -- 
 2.53.0
 

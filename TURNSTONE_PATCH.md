@@ -1,6 +1,6 @@
 # Turnstone patch: Models > Subscriptions
 
-`turnstone-patch/0001-subscriptions.patch` is a `git format-patch` against
+`turnstone-patch/0001-subscriptions.patch` is a `git format-patch` series (two commits) against
 [turnstonelabs/turnstone](https://github.com/turnstonelabs/turnstone) `main` at
 `d5eae7ac` (1.9.4). It adds a **Subscriptions** tab to the console's Models page that
 drives this bridge. Apply it with:
@@ -19,7 +19,7 @@ git am /path/to/turnstone-subscription-bridge/turnstone-patch/0001-subscriptions
 | `turnstone/console/server.py` | Adds five admin routes under `/v1/api/admin/subscriptions` (below), helpers that create model definitions for the bridge, and an hourly auto-sync task in the lifespan. |
 | `turnstone/console/static/index.html` | Adds the Subscriptions sub-tab and panel under Models. |
 | `turnstone/console/static/admin.js` | Adds the panel: sign-in cards, model picker and auto-sync toggle. It is DOM-built (`textContent` only, no `innerHTML`), and adds a Settings section label. |
-| `tests/test_subscriptions_console.py` | 9 tests: settings, alias naming, definition creation, de-duplication, and auto-sync on and off. |
+| `tests/test_subscriptions_console.py` | 10 tests: settings, alias naming, definition creation, de-duplication, per-model effort support, and auto-sync on and off. |
 
 The diff only adds lines; no existing line changes.
 

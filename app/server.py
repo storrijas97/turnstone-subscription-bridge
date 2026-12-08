@@ -82,7 +82,8 @@ async def chat_completions(request: web.Request) -> web.StreamResponse:
 
 
 async def models(request: web.Request) -> web.Response:
-    data = [{"id": m, "object": "model", "owned_by": "claude-subscription"} for m in request.app["claude"].models()]
+    data = [{"id": m["id"], "object": "model", "owned_by": "claude-subscription"}
+            for m in await claude_models(request.app)]
     for m in await request.app["chatgpt"].list_models(request.app["http"]):
         data.append({"id": m.get("slug"), "object": "model", "owned_by": "chatgpt-plan",
                      "display_name": m.get("display_name")})
@@ -91,6 +92,7 @@ async def models(request: web.Request) -> web.Response:
 
 CLAUDE_LOGIN_COMMAND = "docker compose exec -it subbridge claude auth login"
 CLAUDE_STATUS_TTL_S = 60
+CLAUDE_MODELS_TTL_S = 1800
 PENDING_LOGIN_TTL_S = 900
 
 
@@ -123,19 +125,35 @@ async def claude_status(app: web.Application, refresh: bool = False) -> dict:
     return result
 
 
+async def claude_models(app: web.Application, refresh: bool = False) -> list[dict]:
+    """The account's Claude models (Claude Code's picker), cached; aliases only as a fallback."""
+    ts, cached = app.get("claude_models", (0.0, None))
+    if cached and not refresh and time.time() - ts < CLAUDE_MODELS_TTL_S:
+        return cached
+    rows = await claude_bridge.discover_models()
+    if rows:
+        app["claude_models"] = (time.time(), rows)
+        return rows
+    log.warning("could not read Claude Code's model list; offering the family aliases only")
+    return cached or claude_bridge.fallback_models()
+
+
 async def admin_status(request: web.Request) -> web.Response:
     refresh = request.query.get("refresh") == "1"
-    return web.json_response({"chatgpt": chatgpt.status(),
-                              "claude": await claude_status(request.app, refresh)})
+    claude = await claude_status(request.app, refresh)
+    if refresh and claude.get("signed_in"):
+        request.app.pop("claude_models", None)
+    return web.json_response({"chatgpt": chatgpt.status(), "claude": claude})
 
 
 async def admin_models(request: web.Request) -> web.Response:
     out = {"chatgpt": [], "claude": []}
     for m in await request.app["chatgpt"].list_models(request.app["http"]):
         if m.get("slug"):
-            out["chatgpt"].append({"id": m["slug"], "label": m.get("display_name") or m["slug"]})
+            out["chatgpt"].append({"id": m["slug"], "label": m.get("display_name") or m["slug"],
+                                   "supports_effort": True})
     if (await claude_status(request.app)).get("signed_in"):
-        out["claude"] = [{"id": mid, "label": label} for mid, label in claude_bridge.LABELS.items()]
+        out["claude"] = await claude_models(request.app)
     return web.json_response(out)
 
 

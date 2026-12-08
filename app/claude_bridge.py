@@ -74,6 +74,98 @@ TRANSCRIPT_PREAMBLE = (
 )
 
 
+FAMILY_ORDER = ["opus", "sonnet", "haiku", "fable", "mythos"]
+DISCOVERY_TIMEOUT_S = 60
+
+
+def _child_env() -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k not in STRIP_ENV}
+    env.setdefault("USER", "app")
+    return env
+
+
+async def discover_models() -> list[dict[str, Any]] | None:
+    """The signed-in account's own model picker, from Claude Code's ``initialize`` handshake.
+
+    Only ``initialize`` is written and stdin is closed, so no prompt is sent and no
+    usage is consumed. Returns rows for the Subscriptions picker:
+    ``{id, label, group, supports_effort, note?}``: one "always the latest" row per
+    family alias, then each specific version. ``None`` when the handshake fails.
+    """
+    cmd = [
+        CLAUDE_BIN, "-p", "--model", "sonnet",
+        "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+        "--tools", "", "--setting-sources", "", "--strict-mcp-config",
+        "--mcp-config", json.dumps({"mcpServers": {}}),
+        "--disable-slash-commands", "--no-session-persistence",
+    ]
+    handshake = json.dumps({"type": "control_request", "request_id": "picker",
+                            "request": {"subtype": "initialize"}}) + "\n"
+    work = tempfile.mkdtemp(prefix="cc-picker-")
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, cwd=work, env=_child_env(), stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+            start_new_session=True, limit=16 * 1024 * 1024)
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(handshake.encode()), timeout=DISCOVERY_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            _kill(proc)
+            return None
+    except OSError:
+        return None
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    response = None
+    for line in out.decode("utf-8", "replace").splitlines():
+        if line.startswith("{"):
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if ev.get("type") == "control_response":
+                response = (ev.get("response") or {}).get("response") or {}
+                break
+    if not response or not response.get("models"):
+        return None
+    plan = str((response.get("account") or {}).get("subscriptionType") or "").lower()
+    # Fable is included on Max and on premium Team/Enterprise seats; Pro and standard
+    # seats pay usage credits from the first request (support.claude.com/en/articles/15424964).
+    fable_note = None
+    if "pro" in plan:
+        fable_note = "Uses paid usage credits on Pro plans"
+    elif "team" in plan or "enterprise" in plan:
+        fable_note = "Uses paid usage credits on standard Team/Enterprise seats"
+
+    rows: list[tuple[tuple, dict[str, Any]]] = []
+    seen: set[str] = set()
+    for i, r in enumerate(response["models"]):
+        value = str(r.get("value") or "")
+        resolved = str(r.get("resolvedModel") or "").removesuffix("[1m]")
+        if not resolved or value == "default":
+            continue
+        m = re.match(r"claude-([a-z]+)", resolved)
+        family = m.group(1) if m else "other"
+        rank = FAMILY_ORDER.index(family) if family in FAMILY_ORDER else len(FAMILY_ORDER)
+        name = r.get("displayName") or resolved
+        base = {"group": family.title(), "supports_effort": bool(r.get("supportsEffort"))}
+        if family == "fable" and fable_note:
+            base["note"] = fable_note
+        if value == family:  # the family alias (opus, sonnet, ...): follows the newest version
+            rows.append(((rank, 0, i), {**base, "id": f"claude-{family}",
+                                        "label": f"{family.title()} - always the latest (now {name})"}))
+        if resolved not in seen:
+            seen.add(resolved)
+            rows.append(((rank, 1, i), {**base, "id": resolved, "label": name}))
+    return [row for _, row in sorted(rows, key=lambda x: x[0])]
+
+
+def fallback_models() -> list[dict[str, Any]]:
+    """Family aliases only, for when the account's picker can't be read."""
+    return [{"id": mid, "label": label, "group": mid.split("-")[1].title(), "supports_effort": True}
+            for mid, label in LABELS.items()]
+
+
 def is_claude_model(model: str) -> bool:
     return model in ALIASES or model.startswith("claude-")
 

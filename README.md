@@ -45,7 +45,7 @@ adds a **Subscriptions** tab under Models:
   There's deliberately no sign-in button: Anthropic doesn't allow apps to offer a
   Claude login, so the tab shows the one-line `claude auth login` command to run on
   the bridge host.
-- **Models:** tick the models you want from each subscription and press *Add
+- **Models:** Claude models come from the account's own Claude Code model list, grouped by family (Opus, Sonnet, Haiku, Fable), with an "always the latest" option per family plus each specific version. Fable shows a warning where it uses paid credits. Tick the models you want from each subscription and press *Add
   selected*, or *Add all*. Models already added are shown with their alias.
 - **Auto-sync (off by default):** adds models that newly appear, checking hourly. It
   never removes models.

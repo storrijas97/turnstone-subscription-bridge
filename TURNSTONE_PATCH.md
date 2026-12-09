@@ -1,9 +1,14 @@
 # Turnstone patch: Models > Subscriptions
 
-`turnstone-patch/0001-subscriptions.patch` is a `git format-patch` series (three commits) against
-[turnstonelabs/turnstone](https://github.com/turnstonelabs/turnstone) `main` at
-`d5eae7ac` (1.9.4). It adds a **Subscriptions** tab to the console's Models page that
-drives this bridge. Apply it with:
+The change is the `subscriptions` branch of the fork
+[storrijas97/turnstone](https://github.com/storrijas97/turnstone/tree/subscriptions)
+(three commits on top of [turnstonelabs/turnstone](https://github.com/turnstonelabs/turnstone)
+`main` at `a937935d`), ready to open as a pull request:
+[compare with upstream](https://github.com/turnstonelabs/turnstone/compare/main...storrijas97:turnstone:subscriptions).
+It adds a **Subscriptions** tab to the console's Models page that drives this bridge.
+
+The same commits are in `turnstone-patch/0001-subscriptions.patch` (a `git format-patch`
+series). Apply it with:
 
 ```sh
 cd turnstone

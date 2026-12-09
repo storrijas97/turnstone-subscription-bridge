@@ -34,7 +34,9 @@ port is published, so only containers on Turnstone's network can reach it.
 
 ## Turnstone UI (Models > Subscriptions)
 
-A companion Turnstone branch (`subscriptions`, see [TURNSTONE_PATCH.md](TURNSTONE_PATCH.md))
+A companion Turnstone branch,
+[`storrijas97/turnstone@subscriptions`](https://github.com/storrijas97/turnstone/tree/subscriptions)
+(a fork of turnstonelabs/turnstone; also available as a patch, see [TURNSTONE_PATCH.md](TURNSTONE_PATCH.md)),
 adds a **Subscriptions** tab under Models:
 
 - **ChatGPT plan:** *Sign in with ChatGPT* opens OpenAI's page in a new tab. After you

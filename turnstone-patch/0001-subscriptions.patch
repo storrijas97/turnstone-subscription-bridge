@@ -1,4 +1,4 @@
-From e7c4c22a99a9a566dbbd1719b2def5c90d8b2100 Mon Sep 17 00:00:00 2001
+From 5042936cf3eaad1e8510e6dbea2724f45cafa8c1 Mon Sep 17 00:00:00 2001
 From: storrijas97 <sltorrij@iu.edu>
 Date: Tue, 8 Dec 2026 08:47:28 -0500
 Subject: [PATCH 1/3] feat(console): Models > Subscriptions for a subscription
@@ -1152,10 +1152,10 @@ index c441ce4f..f3189273 100644
      return {d.key: d for d in defs}
  
 -- 
-2.53.0
+2.45.1.windows.1
 
 
-From 9e51ce3f0b5b710deaee8be907041ac8fabb116c Mon Sep 17 00:00:00 2001
+From 10bceb371dac2cea1d44cadefa6f7e01e3fc1a53 Mon Sep 17 00:00:00 2001
 From: storrijas97 <sltorrij@iu.edu>
 Date: Tue, 8 Dec 2026 08:58:57 -0500
 Subject: [PATCH 2/3] feat(console): group subscription models by family, carry
@@ -1382,10 +1382,10 @@ index 6932d385..ff58c855 100644
              },
            }),
 -- 
-2.53.0
+2.45.1.windows.1
 
 
-From 34f4cd4532a59ac0f3a9f8afd0e904e4220e04b1 Mon Sep 17 00:00:00 2001
+From b2bc76f48f2f447e5af28e019491d911a17dcb7a Mon Sep 17 00:00:00 2001
 From: storrijas97 <sltorrij@iu.edu>
 Date: Tue, 8 Dec 2026 09:26:58 -0500
 Subject: [PATCH 3/3] fix(console): keep the Subscriptions picker buttons
@@ -1520,5 +1520,5 @@ index ff58c855..9da4aa9c 100644
  }
  
 -- 
-2.53.0
+2.45.1.windows.1
 

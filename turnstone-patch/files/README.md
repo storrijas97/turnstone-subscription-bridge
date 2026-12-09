@@ -15,6 +15,7 @@ copies are for reading.
 | [`tests/test_subscriptions_console.py`](tests/test_subscriptions_console.py) | new tests |
 
 Base: [turnstonelabs/turnstone](https://github.com/turnstonelabs/turnstone) `main` at
-`d5eae7ac` (1.9.4), plus the two patch commits. Turnstone is Copyright its authors
+`a937935d`, plus the three patch commits (the same as the
+[`subscriptions` branch of the fork](https://github.com/storrijas97/turnstone/tree/subscriptions)). Turnstone is Copyright its authors
 and licensed under the Apache License 2.0 ([`../../LICENSE`](../../LICENSE)); its
 `NOTICE` file is reproduced in [`NOTICE`](NOTICE). The additions are under the same license.

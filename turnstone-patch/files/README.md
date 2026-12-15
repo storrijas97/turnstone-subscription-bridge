@@ -14,8 +14,8 @@ copies are for reading.
 | [`turnstone/core/settings_registry.py`](turnstone/core/settings_registry.py) | the `subscriptions` section at the end of the registry |
 | [`tests/test_subscriptions_console.py`](tests/test_subscriptions_console.py) | new tests |
 
-Base: [turnstonelabs/turnstone](https://github.com/turnstonelabs/turnstone) `main` at
-`a937935d`, plus the three patch commits (the same as the
+Base: [turnstonelabs/turnstone](https://github.com/turnstonelabs/turnstone)
+`v1.9.5` (`a00b2f1c`), plus the three patch commits (the same as the
 [`subscriptions` branch of the fork](https://github.com/storrijas97/turnstone/tree/subscriptions)). Turnstone is Copyright its authors
 and licensed under the Apache License 2.0 ([`../../LICENSE`](../../LICENSE)); its
 `NOTICE` file is reproduced in [`NOTICE`](NOTICE). The additions are under the same license.

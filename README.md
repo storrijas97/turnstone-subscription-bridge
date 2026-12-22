@@ -35,9 +35,11 @@ port is published, so only containers on Turnstone's network can reach it.
 ## Turnstone UI (Models > Subscriptions)
 
 A companion Turnstone branch,
-[`storrijas97/turnstone@subscriptions`](https://github.com/storrijas97/turnstone/tree/subscriptions)
+[`storrijas97/turnstone-sub-bridge@subscriptions`](https://github.com/storrijas97/turnstone-sub-bridge/tree/subscriptions)
 (a fork of turnstonelabs/turnstone; also available as a patch, see [TURNSTONE_PATCH.md](TURNSTONE_PATCH.md)),
-adds a **Subscriptions** tab under Models:
+adds a **Subscriptions** tab under Models. Step-by-step setup and usage instructions are in the fork's
+[docs/subscription-bridge.md](https://github.com/storrijas97/turnstone-sub-bridge/blob/subscriptions/docs/subscription-bridge.md).
+The tab:
 
 - **ChatGPT plan:** *Sign in with ChatGPT* opens OpenAI's page in a new tab. After you
   approve, the browser lands on a `http://127.0.0.1:1455/auth/callback?...` page that
@@ -225,6 +227,11 @@ Code's start-up cost (about 1–2 s). The context window is whatever the CLI's m
 route allows.
 
 ## Tested
+
+Re-checked on 2026-12-21 against upstream Turnstone `main` `3f3adc8c` (1.9.5 plus 10
+commits) with the `subscriptions` branch rebased onto it: plain answers and tool calls
+through both routes (`claude-haiku` on chat, `gpt-6.3-astra` on responses) worked
+through Turnstone's `openai-compatible` provider.
 
 Tested on 2026-12-08 against Turnstone 1.9.4 (`d5eae7ac`) with Claude Code 2.1.337.
 Each check was run through Turnstone's own `create_provider` / `create_streaming`

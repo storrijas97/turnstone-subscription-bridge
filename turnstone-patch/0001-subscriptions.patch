@@ -1,4 +1,4 @@
-From 8afb1590e46c0ceb2ee2b24a8e38e4e32d55a232 Mon Sep 17 00:00:00 2001
+From 731989a3732833171bff4eda922f3c188de13251 Mon Sep 17 00:00:00 2001
 From: storrijas97 <sltorrij@iu.edu>
 Date: Tue, 8 Dec 2026 08:47:28 -0500
 Subject: [PATCH 1/3] feat(console): Models > Subscriptions for a subscription
@@ -197,7 +197,7 @@ index 00000000..a39d557d
 +    assert console_server._bridge_error_text({"error": "flat"}, 400) == "flat"
 +    assert console_server._bridge_error_text(None, 502) == "bridge returned HTTP 502"
 diff --git a/turnstone/console/server.py b/turnstone/console/server.py
-index 3f5efc6b..8bb29158 100644
+index 3d1cdf63..d1bc52b0 100644
 --- a/turnstone/console/server.py
 +++ b/turnstone/console/server.py
 @@ -6583,9 +6583,13 @@ async def _lifespan(app: Starlette) -> AsyncGenerator[None]:
@@ -1152,10 +1152,10 @@ index c441ce4f..f3189273 100644
      return {d.key: d for d in defs}
  
 -- 
-2.54.0.windows.1
+2.45.1.windows.1
 
 
-From aceafab1a5693ccdb6ee7ea92d98e3aed9374e3f Mon Sep 17 00:00:00 2001
+From 1246ad184ef5d45f6b0d0be3c143f550ac7f407c Mon Sep 17 00:00:00 2001
 From: storrijas97 <sltorrij@iu.edu>
 Date: Tue, 8 Dec 2026 08:58:57 -0500
 Subject: [PATCH 2/3] feat(console): group subscription models by family, carry
@@ -1198,7 +1198,7 @@ index a39d557d..4a399e05 100644
 +    assert json.loads(haiku["capabilities"])["supports_effort"] is False
 +    assert json.loads(opus["capabilities"])["supports_effort"] is True
 diff --git a/turnstone/console/server.py b/turnstone/console/server.py
-index 8bb29158..071e9d6b 100644
+index d1bc52b0..a850cf24 100644
 --- a/turnstone/console/server.py
 +++ b/turnstone/console/server.py
 @@ -16155,9 +16155,10 @@ def _subscription_alias(backend: str, model: str) -> str:
@@ -1382,10 +1382,10 @@ index 912003ec..b04a92f7 100644
              },
            }),
 -- 
-2.54.0.windows.1
+2.45.1.windows.1
 
 
-From 0f1c73ca259bf71558e393b4a3f299b17c334be2 Mon Sep 17 00:00:00 2001
+From 59405ced1ffeb2ff0b7ff4935927017aa02a36ae Mon Sep 17 00:00:00 2001
 From: storrijas97 <sltorrij@iu.edu>
 Date: Tue, 8 Dec 2026 09:26:58 -0500
 Subject: [PATCH 3/3] fix(console): keep the Subscriptions picker buttons
@@ -1520,5 +1520,5 @@ index b04a92f7..43446c09 100644
  }
  
 -- 
-2.54.0.windows.1
+2.45.1.windows.1
 
